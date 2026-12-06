@@ -1,48 +1,26 @@
 import React from "react";
+import { Trophy } from "lucide-react";
 
-const sampleWinners = [
-  { user: "••••••••21", amount: "5,070.00", age: "16 minutes ago" },
-  { user: "••••••••08", amount: "6,420.00", age: "18 minutes ago" },
-  { user: "••••••••63", amount: "10,000.00", age: "20 minutes ago" },
-  { user: "••••••••14", amount: "11,100.00", age: "22 minutes ago" },
-  { user: "••••••••37", amount: "3,850.50", age: "24 minutes ago" },
-];
-
-function WinnerCard({ winner }) {
-  return <article className="nx-winner-item">
-    <div className="nx-winner-card">
-      <div className="text-sm font-black text-white">{winner.user} <span className="text-[#20D779]">won</span></div>
-      <div className="mt-2 text-2xl sm:text-3xl font-black italic text-[#20D779]">GHS {winner.amount}</div>
-      <div className="mt-1 text-sm font-bold text-white">in Sports</div>
-    </div>
-    <div className="mt-1 text-xs text-[#9CA3AF]">{winner.age}</div>
-  </article>;
-}
+const footerAction = (action) => window.dispatchEvent(new CustomEvent("nexus:footer-action", { detail: action }));
 
 export default function HomeFooter() {
-  const loop = [...sampleWinners, ...sampleWinners];
   return <footer className="nx-home-footer mt-8 -mx-3 sm:mx-0">
     <section className="nx-grand-winners" aria-label="Grand Prize Winners">
-      <h2 className="px-4 sm:px-6 pt-5 pb-3 text-2xl font-black text-white">Grand Prize Winners</h2>
-      <div className="nx-winner-marquee" aria-label="Sample winner highlights">
-        <div className="nx-winner-track">{loop.map((winner, index) => <WinnerCard key={`${winner.user}-${index}`} winner={winner} />)}</div>
-      </div>
+      <div className="flex items-center justify-between px-4 sm:px-6 pt-5 pb-3"><h2 className="text-xl font-black text-slate-900">Grand Prize Winners</h2><span className="text-[10px] font-bold tracking-wider text-slate-400">WINNER FEED</span></div>
+      <div className="mx-4 sm:mx-6 mb-5 flex min-h-[104px] items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-slate-600"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700"><Trophy size={22}/></span><div><b className="block text-sm text-slate-800">Verified winner updates</b><p className="mt-1 text-xs">Winner announcements will appear here when verified feed data is connected.</p></div></div>
     </section>
-
     <section className="nx-footer-branding">
-      <div className="nx-partner-lockup">
-        <div className="nx-footer-wordmark">Nexus<span>Bet</span></div>
-        <div className="nx-partner-copy">Official Sports<br/>Betting Partner</div>
-        <div className="nx-laliga-mark"><img src="/laliga-logo.jpeg" alt="LaLiga" /></div>
-      </div>
-      <div className="nx-payment-heading">Payment methods</div>
-      <div className="nx-payment-methods">
-        <div className="nx-payment-method"><img src="/payment-methods/mtn-momo.png" alt="MTN Mobile Money"/><span>MTN</span></div>
-        <div className="nx-payment-method"><img src="/payment-methods/telecel-cash.png" alt="Telecel Cash"/><span>Telecel</span></div>
-        <div className="nx-payment-method"><img src="/payment-methods/airteltigo-money.png" alt="AirtelTigo Money"/><span>AirtelTigo</span></div>
-      </div>
-      <p className="nx-responsible-copy">Age 18 and above only. Play Responsibly. Betting is addictive and can be psychologically harmful. NexusBet Ghana is licensed by the Gaming Commission of Ghana under License No 00002354</p>
-      <div className="nx-footer-bottom"><span>18+</span><span>© {new Date().getFullYear()} NexusBet. All rights reserved.</span></div>
+      <div className="nx-footer-wordmark mb-4">Nexus<span>Pro</span></div>
+      <p className="nx-responsible-copy">Betting is for adults aged 18 and over. Set a budget before you play and never stake money you need for other things.</p>
+      <nav className="grid grid-cols-2 gap-x-8 gap-y-3 border-b border-slate-200 pb-5 text-sm" aria-label="Footer links">
+        <button type="button" onClick={() => footerAction("how-to-play")} className="text-left text-slate-700 hover:text-cyan-800">How to play</button>
+        <button type="button" onClick={() => footerAction("load-code")} className="text-left text-slate-700 hover:text-cyan-800">Load a code</button>
+        <button type="button" onClick={() => footerAction("my-bets")} className="text-left text-slate-700 hover:text-cyan-800">My bets</button>
+        <button type="button" onClick={() => footerAction("deposit")} className="text-left text-slate-700 hover:text-cyan-800">Deposit</button>
+        <button type="button" onClick={() => footerAction("terms")} className="text-left text-slate-700 hover:text-cyan-800">Terms</button>
+        <button type="button" onClick={() => footerAction("privacy")} className="text-left text-slate-700 hover:text-cyan-800">Privacy</button>
+      </nav>
+      <div className="nx-footer-bottom mt-5"><span className="rounded-md border border-slate-300 px-2 py-1 text-sm font-bold">18+</span><span>© {new Date().getFullYear()} NexusPro. Play responsibly.</span></div>
     </section>
   </footer>;
 }

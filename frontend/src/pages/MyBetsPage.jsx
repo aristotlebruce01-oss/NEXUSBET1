@@ -11,7 +11,7 @@ const marketLabel=(m,s)=>m==="match_result"?({home:"Home",draw:"Draw",away:"Away
 // Open Bets owns the ticket history, settlement status, cashout state and win/loss display.
 export default function MyBetsPage({onRefresh}){
   const {user,setBalance,reload}=useAuth();
-  const [selections,setSelections]=useState([]),[loadedTicket,setLoadedTicket]=useState(null),[stake,setStake]=useState(""),[code,setCode]=useState(""),[busy,setBusy]=useState(false),[panelOpen,setPanelOpen]=useState(false),[showMinimumStakeNotice,setShowMinimumStakeNotice]=useState(false);
+  const [selections,setSelections]=useState(()=>{try{return JSON.parse(localStorage.getItem("nexus_slip_selections")||"[]")}catch{return []}}),[loadedTicket,setLoadedTicket]=useState(null),[stake,setStake]=useState(""),[code,setCode]=useState(""),[busy,setBusy]=useState(false),[panelOpen,setPanelOpen]=useState(true),[showMinimumStakeNotice,setShowMinimumStakeNotice]=useState(false);
   const totalOdds=useMemo(()=>selections.reduce((a,x)=>a*Number(x.odds||1),1),[selections]);
   const potential=Number(stake||0)*totalOdds;
 
@@ -39,8 +39,10 @@ export default function MyBetsPage({onRefresh}){
       // Loading a booking code never opens the slip automatically.
       setPanelOpen(false);
     };
+    const syncSlip=e=>{setSelections(Array.isArray(e.detail)?e.detail:[]);setLoadedTicket(null);};
     window.addEventListener("nexus:load-ticket",fn);
-    return()=>window.removeEventListener("nexus:load-ticket",fn);
+    window.addEventListener("nexus:slip-selections",syncSlip);
+    return()=>{window.removeEventListener("nexus:load-ticket",fn);window.removeEventListener("nexus:slip-selections",syncSlip);};
   },[]);
 
   const createBooking=async()=>{
@@ -67,7 +69,7 @@ export default function MyBetsPage({onRefresh}){
         booking=r.data.ticket.booking_code;setCode(booking);
       }
       const r=await api.post(`/tickets/${encodeURIComponent(booking)}/place`,{stake:amount});
-      setLoadedTicket(r.data.ticket);setSelections(r.data.ticket.selections||[]);setBalance(r.data.balance);setStake("");
+      setLoadedTicket(r.data.ticket);setSelections(r.data.ticket.selections||[]);try{localStorage.removeItem("nexus_slip_selections")}catch{}setBalance(r.data.balance);setStake("");
       await reload();onRefresh?.();
       toast.success("Bet placed successfully");
       window.dispatchEvent(new CustomEvent("nexus:open-bets"));

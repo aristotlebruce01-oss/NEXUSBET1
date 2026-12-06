@@ -1,52 +1,74 @@
-import React,{useEffect,useState} from "react";
-import { Trophy, RefreshCw, Trash2 } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Trophy, RefreshCw, Trash2, Ticket, History, Radio, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiErrorDetail } from "@/lib/api";
 
-const money=v=>`₵${Number(v||0).toFixed(2)}`;
-const marketLabel=(m,s)=>m==="match_result"?({home:"Home",draw:"Draw",away:"Away"}[s]||s):m==="double_chance"?(s==="dc_team_1"?"DC Team 1 / Draw":"DC Team 2 / Draw"):m==="correct_score"?`Correct score ${s}`:`HT Draw / ${s==="win1"?"Win 1":"Win 2"}`;
+const money = (v) => `GHC ${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const marketLabel = (m, s) => m === "match_result" ? ({ home: "Home", draw: "Draw", away: "Away" }[s] || s) : m === "double_chance" ? (s === "dc_team_1" ? "Double chance 1X" : "Double chance X2") : m === "correct_score" ? `Correct score ${s}` : `Market ${m || "selection"}`;
+const isSettled = (t) => ["won", "lost", "void", "cancelled", "cashed_out", "cashout"].includes(String(t.status || "").toLowerCase());
 
-export default function OpenBetPage(){
-  const[tickets,setTickets]=useState([]),[loading,setLoading]=useState(true);
-  const load=async()=>{
-    try{const r=await api.get("/tickets");setTickets(Array.isArray(r.data)?r.data:[])}
-    catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Unable to load Open Bets")}
-    finally{setLoading(false)}
+export default function OpenBetPage() {
+  const [tickets, setTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState("open");
+  const [openFilter, setOpenFilter] = useState("all");
+  const [historyFilter, setHistoryFilter] = useState("all");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = async (quiet = false) => {
+    if (!quiet) setRefreshing(true);
+    try {
+      const r = await api.get("/tickets");
+      setTickets(Array.isArray(r.data) ? r.data : []);
+    } catch (e) {
+      toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Unable to load your bets");
+    } finally { setLoading(false); setRefreshing(false); }
   };
-  useEffect(()=>{load();const t=setInterval(load,3000);return()=>clearInterval(t)},[]);
+  useEffect(() => { load(true); const timer = setInterval(() => load(true), 12000); return () => clearInterval(timer); }, []);
 
-  const open=tickets.filter(t=>t.status==="open");
-  const history=tickets.filter(t=>["won","lost","void","cancelled"].includes(t.status));
-  const deleteOne=async(t)=>{if(!window.confirm("Delete this settled bet from your history? Transaction and wallet audit records will remain unchanged."))return;try{await api.delete(`/tickets/${encodeURIComponent(t.id)}`);setTickets(rows=>rows.filter(x=>x.id!==t.id));toast.success("Settled bet removed from history")}catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Could not delete settled bet")}};
-  const clearHistory=async()=>{if(!history.length)return;if(!window.confirm("Clear all settled bets from your history? Open bets will not be deleted and wallet records will remain unchanged."))return;try{await api.delete("/tickets/history");setTickets(rows=>rows.filter(x=>!["won","lost","void","cancelled"].includes(x.status)));toast.success("Bet history cleared")}catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Could not clear bet history")}};
+  const open = useMemo(() => tickets.filter((t) => !isSettled(t) && ["open", "active", "pending", "live"].includes(String(t.status || "").toLowerCase())), [tickets]);
+  const history = useMemo(() => tickets.filter(isSettled), [tickets]);
+  const won = history.filter((t) => ["won"].includes(String(t.status).toLowerCase()));
+  const lost = history.filter((t) => ["lost"].includes(String(t.status).toLowerCase()));
+  const cashed = history.filter((t) => ["cashed_out", "cashout"].includes(String(t.status).toLowerCase()));
+  const visibleOpen = open.filter((t) => openFilter === "all" || (openFilter === "cashout" ? Boolean(t.cashout_available || t.cash_out_available) : (t.selections || []).some((s) => String(s.event_status || "").toLowerCase() === "live")));
+  const visibleHistory = history.filter((t) => historyFilter === "all" || (historyFilter === "won" ? t.status === "won" : historyFilter === "lost" ? t.status === "lost" : ["cashed_out", "cashout"].includes(String(t.status).toLowerCase())));
 
-  const ticketCard=t=>{
-    const settled=history.includes(t);
-    if(settled){
-      const when=t.settled_at||t.updated_at||t.created_at;
-      const date=when?new Date(when):null;
-      const dateLabel=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString(undefined,{day:"2-digit",month:"short",year:"numeric"}):"Bet history";
-      const timeLabel=date&&!Number.isNaN(date.getTime())?date.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit",hour12:false}):"";
-      return <div key={t.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#111111] shadow-lg">
-        <div className="px-4 pt-3 pb-2 text-center text-sm font-bold text-[#60A5FA]">{dateLabel}</div>
-        <div className="flex items-center justify-between gap-3 bg-[#292929] px-4 py-3 text-sm"><div className="flex items-center gap-3 min-w-0"><span className="text-xs text-[#B8B8B8]">{timeLabel}</span><b className="truncate">{t.bet_type||((t.selections||[]).length>1?"Multiple":"Single")}</b></div><b className={t.status==="won"?"text-[#22C55E]":"text-[#EF4444]"}>{t.status==="won"?"🏆 Won":t.status.toUpperCase()}</b></div>
-        <div className="px-4 py-3 space-y-3">{(t.selections||[]).map((s,i)=><div key={s.event_id+i} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2 text-sm"><span className="min-w-0"><span className="block truncate text-[#D4D4D4]">{s.home||"Home"}</span><span className="block text-[10px] text-[#22C55E]">Score {s.score?.home ?? "—"}:{s.score?.away ?? "—"}</span></span><span className="text-xs text-[#777]">vs</span><span className="min-w-0"><span className="block truncate text-[#D4D4D4]">{s.away||"Away"}</span><span className="block text-[10px] text-[#22C55E]">&nbsp;</span></span><span className="text-[11px] text-[#A3A3A3] text-right">({marketLabel(s.market,s.selection)})</span></div>)}
-          <div className="border-t border-white/10 pt-3 space-y-2 text-sm"><div className="flex justify-between gap-4"><span className="text-[#A3A3A3]">Stake</span><b>{money(t.stake)}</b></div><div className="flex justify-between gap-4"><span className="text-[#A3A3A3]">Total Odds</span><b>{Number(t.total_odds||1).toFixed(2)}</b></div><div className="flex justify-between gap-4"><span className="text-[#A3A3A3]">Total Return</span><b className={t.status==="won"?"text-[#22C55E]":"text-[#D4D4D4]"}>{money(t.status==="won"?t.payout:0)}</b></div></div>
-          <div className="flex items-center justify-between gap-3 pt-1"><span className="text-[10px] text-[#777]">Verify Code: {t.verify_code||t.booking_code||"—"}</span><button onClick={()=>deleteOne(t)} className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-400/5 px-3 py-2 text-xs text-rose-300"><Trash2 size={13} className="inline mr-1"/>Delete</button></div>
-        </div>
-      </div>;
-    }
-    return <div key={t.id} className="nx-card p-5 border border-white/10"><div className="flex justify-between gap-3"><div><h3 className="font-black">{t.bet_type}</h3><p className="text-xs text-[#A29DBE]">Verify Code: {t.verify_code || t.booking_code}</p></div><b className="text-[#FFD700]">{t.status.toUpperCase()}</b></div>
-      <div className="mt-3 space-y-2">{(t.selections||[]).map((s,i)=><div key={s.event_id+i} className="team-names-only rounded-lg bg-black/20 p-3 text-sm"><div className="flex items-center gap-2"><div className="font-bold flex-1 truncate">{s.home}</div><span className="text-[10px] text-[#FFD700]">VS</span><div className="font-bold flex-1 text-right truncate">{s.away}</div></div><div className="text-xs text-[#A29DBE] mt-2">{marketLabel(s.market,s.selection)} · Odds {Number(s.odds||0).toFixed(2)} · <span className={s.event_status==="live"?"text-[#00FF87] font-black":"text-[#A29DBE]"}>{s.event_status==="live"?"LIVE":s.status}</span></div><div className="text-xs mt-1">Score {s.score?.home??0}:{s.score?.away??0} {s.event_status==="live"&&<span className="text-[#00E5FF] font-black">· {s.minute??0}'</span>}</div></div>)}</div>
-      <div className="grid grid-cols-3 gap-3 mt-4 text-sm"><div><span className="text-xs text-[#A29DBE] block">Stake</span><b>{money(t.stake)}</b></div><div><span className="text-xs text-[#A29DBE] block">Total odds</span><b>{Number(t.total_odds||1).toFixed(2)}</b></div><div><span className="text-xs text-[#A29DBE] block">Potential win</span><b className="text-[#00FF87]">{money(t.potential_win)}</b></div></div><button disabled className="mt-4 w-full rounded-lg border border-white/10 py-2 text-xs text-[#A29DBE]">Cashout · Unavailable</button>
-    </div>;
+  const deleteOne = async (ticket) => {
+    if (!window.confirm("Delete this settled bet from your history? Wallet and transaction audit records will remain unchanged.")) return;
+    try { await api.delete(`/tickets/${encodeURIComponent(ticket.id)}`); setTickets((rows) => rows.filter((x) => x.id !== ticket.id)); toast.success("Settled bet removed from history"); }
+    catch (e) { toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not delete settled bet"); }
+  };
+  const clearHistory = async () => {
+    if (!history.length || !window.confirm("Clear all settled bets from your history? Open bets and wallet records will remain unchanged.")) return;
+    try { await api.delete("/tickets/history"); setTickets((rows) => rows.filter((x) => !isSettled(x))); toast.success("Bet history cleared"); }
+    catch (e) { toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not clear bet history"); }
   };
 
-  return <section className="space-y-5">
-    <div className="nx-card p-5 flex justify-between items-center"><div><span className="text-xs uppercase font-black text-[#00E5FF]">Live ticket monitor</span><h1 className="text-3xl font-black mt-1">Open Bets</h1><p className="text-sm text-[#A29DBE] mt-1">Active tickets, settlement status and bet history appear here.</p></div><button onClick={load} className="nx-btn-primary p-2"><RefreshCw size={16}/></button></div>
-    {loading?<div className="nx-card p-6">Loading...</div>:<>
-      <div className="nx-card p-5"><div className="text-xs uppercase font-black text-[#00E5FF] mb-3">Open Bets</div>{open.length===0?<div className="text-sm text-[#A29DBE]">No open bets.</div>:<div className="space-y-4">{open.map(ticketCard)}</div>}</div>
-      <div className="nx-card p-5"><div className="flex items-center justify-between gap-3 mb-3"><div className="text-xs uppercase font-black text-[#00E5FF]">Bet History</div>{history.length>0&&<button onClick={clearHistory} className="text-xs text-rose-300 border border-rose-400/30 rounded-lg px-3 py-2"><Trash2 size={13} className="inline mr-1"/>Clear history</button>}</div>{history.length===0?<div className="text-sm text-[#A29DBE]">No settled bets yet.</div>:<div className="space-y-4">{history.map(ticketCard)}</div>}</div>
-    </>}
+  const TicketCard = ({ ticket, settled }) => {
+    const dateValue = ticket.settled_at || ticket.updated_at || ticket.created_at;
+    const date = dateValue ? new Date(dateValue) : null;
+    return <article key={ticket.id} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm text-slate-900">
+      <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="min-w-0"><div className="font-bold">{ticket.bet_type || ((ticket.selections || []).length > 1 ? "Multiple" : "Single")}</div><div className="mt-1 text-xs text-slate-500">{ticket.verify_code || ticket.booking_code || "Ticket"}{date && !Number.isNaN(date.getTime()) ? ` · ${date.toLocaleString()}` : ""}</div></div>
+        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold uppercase ${ticket.status === "won" ? "bg-emerald-50 text-emerald-700" : ticket.status === "lost" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600"}`}>{ticket.status}</span>
+      </div>
+      <div className="space-y-2 py-3">{(ticket.selections || []).map((selection, index) => <div key={`${selection.event_id}-${index}`} className="rounded-xl bg-slate-50 p-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm"><span className="truncate font-semibold">{selection.home || "Home"}</span><span className="text-[10px] text-slate-400">VS</span><span className="truncate text-right font-semibold">{selection.away || "Away"}</span></div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"><span>{marketLabel(selection.market, selection.selection)}</span><span className="font-mono font-bold text-cyan-800">@ {Number(selection.odds || 0).toFixed(2)}</span></div>
+        {selection.event_status && <div className="mt-1 text-[11px] text-slate-500">{String(selection.event_status).toUpperCase()} {selection.minute ? `· ${selection.minute}'` : ""} {selection.score ? `· ${selection.score.home ?? 0}:${selection.score.away ?? 0}` : ""}</div>}
+      </div>)}</div>
+      <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-sm"><div><span className="block text-xs text-slate-500">Stake</span><b className="tabular-nums">{money(ticket.stake)}</b></div><div><span className="block text-xs text-slate-500">Total odds</span><b className="font-mono">{Number(ticket.total_odds || 1).toFixed(2)}</b></div><div><span className="block text-xs text-slate-500">{settled ? "Payout" : "Potential win"}</span><b className="tabular-nums text-emerald-700">{money(settled ? ticket.payout : ticket.potential_win)}</b></div></div>
+      {settled && <div className="mt-3 flex justify-end"><button type="button" onClick={() => deleteOne(ticket)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600"><Trash2 size={13} className="mr-1 inline"/>Delete history item</button></div>}
+      {!settled && <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">Cash out is shown when supported and offered by the betting service.</div>}
+    </article>;
+  };
+
+  return <section className="space-y-5 text-slate-900">
+    <div className="flex items-center justify-between gap-3"><div><h1 className="text-2xl sm:text-3xl font-black">{tab === "open" ? "My bets" : "Bet History"}</h1><p className="mt-1 text-sm text-slate-500">Track active tickets and review settled results.</p></div><button type="button" onClick={() => load()} disabled={refreshing} aria-label="Refresh bets" className="rounded-xl border border-slate-200 bg-white p-3 text-slate-600"><RefreshCw size={18} className={refreshing ? "animate-spin" : ""}/></button></div>
+    <div className="flex border-b border-slate-200"><button type="button" onClick={() => setTab("open")} className={`min-w-0 flex-1 border-b-[3px] px-4 py-3 text-sm font-bold ${tab === "open" ? "border-cyan-700 text-slate-900" : "border-transparent text-slate-500"}`}><Ticket size={16} className="mr-2 inline"/>Open ({open.length})</button><button type="button" onClick={() => setTab("history")} className={`min-w-0 flex-1 border-b-[3px] px-4 py-3 text-sm font-bold ${tab === "history" ? "border-cyan-700 text-slate-900" : "border-transparent text-slate-500"}`}><History size={16} className="mr-2 inline"/>History ({history.length})</button></div>
+    {tab === "open" ? <><div className="flex gap-2 overflow-x-auto pb-1">{[{id:"all",label:"All"},{id:"cashout",label:"Cash out available"},{id:"live",label:"Live"}].map((f) => <button key={f.id} type="button" onClick={() => setOpenFilter(f.id)} className={`shrink-0 rounded-xl border px-4 py-2.5 text-sm font-semibold ${openFilter === f.id ? "border-cyan-800 bg-cyan-800 text-white" : "border-slate-200 bg-white text-slate-600"}`}>{f.label}</button>)}</div>{loading ? <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">Loading your bets…</div> : visibleOpen.length ? <div className="space-y-3">{visibleOpen.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} settled={false}/>)}</div> : <div className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><Radio size={25} className="mx-auto mb-3 text-slate-400"/><p className="font-semibold">{openFilter === "cashout" ? "No cash out offers available" : openFilter === "live" ? "No live bets here." : "No open bets here."}</p><p className="mt-2 text-sm text-slate-500">Your active tickets will appear here after you place a bet.</p></div>}</>
+      : <><div className="flex gap-2 overflow-x-auto pb-1">{[{id:"all",label:`All (${history.length})`},{id:"won",label:`Won (${won.length})`},{id:"lost",label:`Lost (${lost.length})`},{id:"cashed",label:`Cashed out (${cashed.length})`}].map((f) => <button key={f.id} type="button" onClick={() => setHistoryFilter(f.id)} className={`shrink-0 rounded-xl border px-4 py-2.5 text-sm font-semibold ${historyFilter === f.id ? "border-cyan-800 bg-cyan-800 text-white" : "border-slate-200 bg-white text-slate-600"}`}>{f.label}</button>)}</div>{history.length > 0 && <div className="flex justify-end"><button type="button" onClick={clearHistory} className="text-xs font-semibold text-rose-600">Clear settled history</button></div>}{loading ? <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">Loading history…</div> : visibleHistory.length ? <div className="space-y-3">{visibleHistory.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} settled/>)}</div> : <div className="rounded-2xl border border-slate-200 bg-white px-5 py-16 text-center"><Trophy size={25} className="mx-auto mb-3 text-slate-400"/><p className="font-semibold">No tickets here yet.</p><p className="mt-2 text-sm text-slate-500">Settled tickets will appear here when matches finish.</p></div>}</>}
+    <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("nexus:go-wallet"))} className="inline-flex items-center gap-2 text-sm font-semibold text-cyan-800"><Wallet size={16}/> Deposit funds</button>
   </section>;
 }

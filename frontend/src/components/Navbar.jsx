@@ -1,20 +1,24 @@
 import React, { useEffect, useState } from "react";
-import { CircleHelp, Search, Wallet, Home, ListFilter, Gamepad2, ListChecks, UserRound, ShieldCheck } from "lucide-react";
+import { Search, Wallet, Home, Radio, Ticket, UserRound, Moon, Sun, Gamepad2, ListChecks, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 
-export default function Navbar({ tab, setTab, onLogin, onSignup, onTeamSearch }) {
+const money = (v) => `GHC${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export default function Navbar({ tab, setTab, section = "home", setSection, onLogin, onSignup, onTeamSearch }) {
   const { user } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [openBetCount, setOpenBetCount] = useState(0);
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem("nexus-theme") === "dark"; } catch { return false; } });
   const isAuthed = user && typeof user === "object";
   const isStaff = isAuthed && ["super_admin", "admin", "sub_admin"].includes(user.role);
 
+  useEffect(() => { onTeamSearch?.(search); }, [search, onTeamSearch]);
   useEffect(() => {
-    onTeamSearch?.(search);
-  }, [search, onTeamSearch]);
-
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    try { localStorage.setItem("nexus-theme", dark ? "dark" : "light"); } catch { /* storage may be unavailable */ }
+  }, [dark]);
   useEffect(() => {
     if (!isAuthed) return undefined;
     let active = true;
@@ -24,45 +28,50 @@ export default function Navbar({ tab, setTab, onLogin, onSignup, onTeamSearch })
         if (active) setOpenBetCount((Array.isArray(r.data) ? r.data : []).filter((t) => ["open", "active"].includes(String(t.status).toLowerCase())).length);
       } catch { if (active) setOpenBetCount(0); }
     };
-    loadCount();
-    const timer = setInterval(loadCount, 4000);
+    loadCount(); const timer = setInterval(loadCount, 15000);
     return () => { active = false; clearInterval(timer); };
   }, [isAuthed]);
 
-  const navItems = [
-    { id: "sports", label: "Home", icon: Home },
-    { id: "az-menu", label: "A-Z Menu", icon: ListFilter },
-    { id: "games", label: "Games", icon: Gamepad2 },
-    { id: "open-bets", label: "Open Bets", icon: ListChecks, badge: openBetCount },
-    { id: "me", label: "Me", icon: UserRound },
+  const topTabs = [
+    { id: "home", label: "Home" }, { id: "live", label: "Live" },
+    { id: "today", label: "Today" }, { id: "tomorrow", label: "Tomorrow" },
+    { id: "boosted", label: "Boosted" }, { id: "games", label: "Games" },
   ];
-  const openBrand = () => setTab(isStaff ? "admin" : "sports");
+  const bottom = [
+    { id: "sports", label: "Home", Icon: Home }, { id: "live", label: "Live", Icon: Radio },
+    { id: "slip", label: "Slip", Icon: Ticket }, { id: "my-bets", label: "My Bets", Icon: ListChecks },
+    { id: "me", label: "Account", Icon: UserRound },
+  ];
   const goWallet = () => setTab("cashier");
+  const chooseTop = (id) => {
+    if (id === "games") { setTab("games"); return; }
+    setTab("sports"); setSection?.(id === "home" ? "home" : id === "live" ? "live" : id === "boosted" ? "boosted" : `${id}-matches`);
+  };
+  const activeTop = tab === "games" ? "games" : section === "home" ? "home" : section === "live" ? "live" : section.startsWith("today") ? "today" : section.startsWith("tomorrow") ? "tomorrow" : section.startsWith("boosted") ? "boosted" : "home";
 
-  return (
-    <>
-      <header className="sticky top-0 z-50 nx-glass border-b border-[#00E5FF]/20">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-[62px] sm:h-16 flex items-center gap-2 sm:gap-3">
-          <button type="button" onClick={openBrand} aria-label={isStaff ? "Open admin dashboard" : "Go home"} title={isStaff ? `Open ${user.role.replaceAll("_", " ")} dashboard` : "Home"} className="flex items-center gap-2 shrink-0 min-w-0">
-            <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 border-[#00E5FF] text-[#00E5FF] flex items-center justify-center font-black text-xl sm:text-2xl leading-none">N</span>
-            <span className="font-display text-[17px] sm:text-xl font-extrabold tracking-tight whitespace-nowrap">NEXUS<span className="text-[#00E5FF]">BET</span></span>
-          </button>
-          <div className="flex-1" />
-          {isAuthed && searchOpen && <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search teams, leagues, matches" aria-label="Search teams, leagues and matches" className="min-w-0 w-[34vw] max-w-xs rounded-full border border-[#00E5FF]/40 bg-[#0B1020] px-3 py-2 text-xs sm:text-sm text-white outline-none focus:border-[#00E5FF]" />}
-          {isAuthed && <button type="button" onClick={() => { setSearchOpen((v) => !v); if (searchOpen) { setSearch(""); onTeamSearch?.(""); } }} aria-label="Search teams, leagues and matches" title="Search" className="shrink-0 p-2 text-[#A29DBE] hover:text-[#00E5FF]"><Search size={21} /></button>}
-          {isAuthed ? <button type="button" onClick={goWallet} data-testid="navbar-wallet-balance" aria-label="Open wallet and deposit" title="Wallet / Deposit" className="max-w-[126px] sm:max-w-[170px] shrink-0 flex items-center gap-1.5 rounded-full border border-[#FFD700]/35 bg-[#221c46] px-2.5 sm:px-3 py-2 hover:border-[#FFD700]">
-            <Wallet size={16} className="text-[#FFD700] shrink-0" />
-            <span className="font-mono font-bold text-[#FFD700] text-xs sm:text-sm whitespace-nowrap overflow-hidden text-ellipsis">₵{Number(user.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-          </button> : <div className="flex items-center gap-1.5"><button data-testid="navbar-login-button" onClick={onLogin} className="text-xs sm:text-sm font-semibold text-[#F0EEF9] px-2 py-2">Log in</button><button data-testid="navbar-signup-button" onClick={onSignup} className="nx-btn-primary text-xs sm:text-sm px-3 py-2">Sign up</button></div>}
-        </div>
-      </header>
-
-      {isAuthed && <nav aria-label="Main navigation" className="nx-bottom-nav md:hidden fixed bottom-0 inset-x-0 z-[80] grid grid-cols-5 border-t border-[#00E5FF]/20 bg-[#070d19]/95 backdrop-blur-lg pb-[env(safe-area-inset-bottom)]">
-        {navItems.map(({ id, label, icon: Icon, badge }) => <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined} className={`relative min-w-0 flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-bold ${tab === id ? "text-[#00E5FF]" : "text-[#A29DBE]"}`}>
-          <span className="relative">{id === "sports" ? <span className={`w-[21px] h-[21px] rounded-full border-2 flex items-center justify-center text-[12px] font-black leading-none ${tab === id ? "border-[#00E5FF] text-[#00E5FF]" : "border-[#A29DBE] text-[#A29DBE]"}`}>N</span> : <Icon size={21} strokeWidth={tab === id ? 2.5 : 2} />}{id === "open-bets" && badge > 0 && <span className="absolute -right-2 -top-2 min-w-[16px] h-4 px-1 rounded-full bg-[#FF3366] text-white text-[9px] leading-4 text-center">{badge > 99 ? "99+" : badge}</span>}</span>
-          <span className="truncate max-w-full">{label}</span>
-        </button>)}
-      </nav>}
-    </>
-  );
+  return <>
+    <header className="nx-header sticky top-0 z-50">
+      <div className="nx-header-inner">
+        <button type="button" onClick={() => setTab("sports")} aria-label="Go to NexusPro home" className="nx-brand">
+          <span className="nx-brand-mark">N</span><span className="nx-brand-name">Nexus<span>Pro</span></span>
+        </button>
+        <div className="flex-1" />
+        {isAuthed && searchOpen && <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search teams or matches" aria-label="Search teams, leagues and matches" className="nx-search-input" />}
+        {isAuthed && <button type="button" onClick={() => { setSearchOpen((v) => !v); if (searchOpen) { setSearch(""); onTeamSearch?.(""); } }} aria-label="Search" className="nx-icon-button"><Search size={21}/></button>}
+        {isAuthed && <button type="button" onClick={() => setDark((v) => !v)} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} className="nx-icon-button">{dark ? <Moon size={21}/> : <Sun size={21}/>}</button>}
+        {isAuthed ? <button type="button" onClick={goWallet} className="nx-balance-button" aria-label="Open wallet">{money(user.balance)}</button> : null}
+        {isAuthed ? <button type="button" onClick={goWallet} className="nx-deposit-button">Deposit</button> : <div className="flex items-center gap-2"><button onClick={onLogin} className="nx-guest-button">Log in</button><button onClick={onSignup} className="nx-deposit-button">Sign up</button></div>}
+        {isStaff && <button type="button" onClick={() => setTab("admin")} aria-label="Admin console" className="nx-icon-button nx-admin-shortcut"><ShieldCheck size={19}/></button>}
+      </div>
+    </header>
+    {isAuthed && (tab === "sports" || tab === "live" || tab === "games") && <nav className="nx-sport-tabs" aria-label="Sports schedule">
+      {topTabs.map((item) => <button key={item.id} type="button" onClick={() => chooseTop(item.id)} className={activeTop === item.id ? "active" : ""}>{item.label}</button>)}
+    </nav>}
+    {isAuthed && <nav aria-label="Main navigation" className="nx-bottom-nav">
+      {bottom.map(({ id, label, Icon }) => <button key={id} type="button" onClick={() => { if (id === "sports") { setSection?.("home"); setTab("sports"); } else if (id === "live") { setSection?.("live"); setTab("live"); } else setTab(id); }} aria-current={tab === id ? "page" : undefined} className={tab === id ? "active" : ""}>
+        <span className="nx-bottom-icon">{id === "sports" ? <span className="nx-bottom-n">N</span> : <Icon size={22} strokeWidth={tab === id ? 2.6 : 2}/>}{id === "my-bets" && openBetCount > 0 && <i>{openBetCount > 99 ? "99+" : openBetCount}</i>}</span>
+        <span>{label}</span>
+      </button>)}
+    </nav>}
+  </>;
 }
