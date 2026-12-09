@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Search, Wallet, Home, Radio, Ticket, UserRound, Moon, Sun, Gamepad2, ListChecks, ShieldCheck } from "lucide-react";
+import { Search, Wallet, Home, Radio, Ticket, UserRound, Moon, Sun, Gamepad2, ListChecks } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 
@@ -52,7 +52,7 @@ export default function Navbar({ tab, setTab, section = "home", setSection, onLo
   return <>
     <header className="nx-header sticky top-0 z-50">
       <div className="nx-header-inner">
-        <button type="button" onClick={() => setTab("sports")} aria-label="Go to NexusPro home" className="nx-brand">
+        <button type="button" onClick={() => { if (isStaff) setTab("admin"); else { setSection?.("home"); setTab("sports"); } }} aria-label={isStaff ? "Open Admin and Subadmin panel" : "Go to NexusPro home"} className="nx-brand">
           <span className="nx-brand-mark">N</span><span className="nx-brand-name">Nexus<span>Pro</span></span>
         </button>
         <div className="flex-1" />
@@ -61,7 +61,6 @@ export default function Navbar({ tab, setTab, section = "home", setSection, onLo
         {isAuthed && <button type="button" onClick={() => setDark((v) => !v)} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} className="nx-icon-button">{dark ? <Moon size={21}/> : <Sun size={21}/>}</button>}
         {isAuthed ? <button type="button" onClick={goWallet} className="nx-balance-button" aria-label="Open wallet">{money(user.balance)}</button> : null}
         {isAuthed ? <button type="button" onClick={goWallet} className="nx-deposit-button">Deposit</button> : <div className="flex items-center gap-2"><button onClick={onLogin} className="nx-guest-button">Log in</button><button onClick={onSignup} className="nx-deposit-button">Sign up</button></div>}
-        {isStaff && <button type="button" onClick={() => setTab("admin")} aria-label="Admin console" className="nx-icon-button nx-admin-shortcut"><ShieldCheck size={19}/></button>}
       </div>
     </header>
     {isAuthed && (tab === "sports" || tab === "live" || tab === "games") && <nav className="nx-sport-tabs" aria-label="Sports schedule">

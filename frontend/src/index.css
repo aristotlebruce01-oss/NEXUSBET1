@@ -332,3 +332,10 @@ button { touch-action: manipulation; }
 .nx-hero-dot { width: 12px; height: 6px; border-radius: 9px; background: rgba(255,255,255,.55); }
 .nx-hero-dot.is-active { width: 27px; background: #00b7d7; }
 @media(max-width:520px) { .nx-hero-carousel-track { min-height: 205px; aspect-ratio: 1.95 / 1; } .nx-hero-copy { width: 82%; } .nx-hero-copy h1 { margin: 9px 0 15px; font-size: clamp(19px,5.4vw,26px); } .nx-hero-cta { padding: 10px 15px; font-size: 12px; } .nx-hero-kicker { font-size: 9px; } }
+
+/* Odds stay dark in dark mode; the light-theme utility override must not bleach them. */
+[data-theme="dark"] .App main .dark-aware-odds,
+[data-theme="dark"] .App main .bg-\[\#221c46\],
+[data-theme="dark"] .App main .bg-\[\#0B1020\] { background-color: #102638 !important; color: #e5edf4 !important; border-color: #365165 !important; }
+[data-theme="dark"] .App main .odds-pill { background: #102638; color: #e5edf4; border-color: #365165; }
+[data-theme="dark"] .App main .odds-pill.selected { background: #00a8c6; color: #06212c; border-color: #00a8c6; }

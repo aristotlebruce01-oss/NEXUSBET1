@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Trophy, RefreshCw, Trash2, Ticket, History, Radio, Wallet } from "lucide-react";
+import { Trophy, RefreshCw, Trash2, Ticket, History, Radio, Wallet, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiErrorDetail } from "@/lib/api";
 
 const money = (v) => `GHC ${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const marketLabel = (m, s) => m === "match_result" ? ({ home: "Home", draw: "Draw", away: "Away" }[s] || s) : m === "double_chance" ? (s === "dc_team_1" ? "Double chance 1X" : "Double chance X2") : m === "correct_score" ? `Correct score ${s}` : `Market ${m || "selection"}`;
+const marketLabel = (m, s) => m === "match_result" ? ({ home: "Home", draw: "Draw", away: "Away" }[s] || s) : m === "double_chance" ? (s === "dc_team_1" ? "Double chance 1X" : "Double chance X2") : m === "correct_score" ? `Correct score ${s}` : m === "goals_over_under" ? `${s.startsWith("over_") ? "Over" : "Under"} ${s.split("_")[1]}` : m === "both_teams_score" ? (s === "yes" ? "Both teams to score — Yes" : "Both teams to score — No") : m === "first_half_result" ? `First half ${s}` : m === "team_goals" ? `${s.split("_")[0]} team ${s.split("_")[1]} ${s.split("_")[2]}` : m === "odd_even" ? `Total goals ${s}` : m === "win_either_half" ? `${s} to win either half` : `Market ${m || "selection"}`;
 const isSettled = (t) => ["won", "lost", "void", "cancelled", "cashed_out", "cashout"].includes(String(t.status || "").toLowerCase());
 
 export default function OpenBetPage() {
@@ -51,7 +51,7 @@ export default function OpenBetPage() {
     return <article key={ticket.id} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm text-slate-900">
       <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div className="min-w-0"><div className="font-bold">{ticket.bet_type || ((ticket.selections || []).length > 1 ? "Multiple" : "Single")}</div><div className="mt-1 text-xs text-slate-500">{ticket.verify_code || ticket.booking_code || "Ticket"}{date && !Number.isNaN(date.getTime()) ? ` · ${date.toLocaleString()}` : ""}</div></div>
-        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold uppercase ${ticket.status === "won" ? "bg-emerald-50 text-emerald-700" : ticket.status === "lost" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600"}`}>{ticket.status}</span>
+        {String(ticket.status).toLowerCase() === "won" ? <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700"><CheckCircle2 size={17} aria-hidden="true"/>Won</span> : <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold uppercase ${ticket.status === "lost" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600"}`}>{ticket.status}</span>}
       </div>
       <div className="space-y-2 py-3">{(ticket.selections || []).map((selection, index) => <div key={`${selection.event_id}-${index}`} className="rounded-xl bg-slate-50 p-3">
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm"><span className="truncate font-semibold">{selection.home || "Home"}</span><span className="text-[10px] text-slate-400">VS</span><span className="truncate text-right font-semibold">{selection.away || "Away"}</span></div>
@@ -59,8 +59,9 @@ export default function OpenBetPage() {
         {selection.event_status && <div className="mt-1 text-[11px] text-slate-500">{String(selection.event_status).toUpperCase()} {selection.minute ? `· ${selection.minute}'` : ""} {selection.score ? `· ${selection.score.home ?? 0}:${selection.score.away ?? 0}` : ""}</div>}
       </div>)}</div>
       <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-sm"><div><span className="block text-xs text-slate-500">Stake</span><b className="tabular-nums">{money(ticket.stake)}</b></div><div><span className="block text-xs text-slate-500">Total odds</span><b className="font-mono">{Number(ticket.total_odds || 1).toFixed(2)}</b></div><div><span className="block text-xs text-slate-500">{settled ? "Payout" : "Potential win"}</span><b className="tabular-nums text-emerald-700">{money(settled ? ticket.payout : ticket.potential_win)}</b></div></div>
+      {settled && String(ticket.status).toLowerCase() === "won" && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("nexus:ticket-won", { detail: { ...ticket, ticket_id: ticket.id, verification_timestamp: ticket.settled_at || ticket.created_at } }))} className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-800"><CheckCircle2 size={16} className="mr-2 inline"/>View Congratulations</button>}
       {settled && <div className="mt-3 flex justify-end"><button type="button" onClick={() => deleteOne(ticket)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600"><Trash2 size={13} className="mr-1 inline"/>Delete history item</button></div>}
-      {!settled && <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">Cash out is shown when supported and offered by the betting service.</div>}
+      {!settled && <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3"><div><b className="block text-xs font-black text-amber-800">Cashout Unavailable</b><span className="mt-1 block text-[11px] text-amber-700">Cashout offers will appear when verified live pricing is available.</span></div><span className="shrink-0 rounded-lg bg-amber-100 px-3 py-2 text-xs font-black text-amber-800">Unavailable</span></div>}
     </article>;
   };
 
