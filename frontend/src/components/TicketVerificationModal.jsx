@@ -71,7 +71,7 @@ function WinnerModal({ ticket, onVerifyAnother, onClose }) {
       <button type="button" onClick={onClose} className="absolute right-4 top-4 z-20 p-2 rounded-full bg-black/50 border border-white/10 text-white/70 hover:text-white" aria-label="Close"><X size={22} /></button>
       <div className="relative px-4 pt-7 sm:px-8 sm:pt-8 text-center">
         <div className="text-[10px] sm:text-xs font-black uppercase tracking-[0.28em] text-[#FFD700]">NexusBet Winner</div>
-        <h2 className="mt-2 text-2xl sm:text-3xl font-black tracking-tight">Congratulations! Ticket Verified</h2>
+        <h2 className="mt-2 text-2xl sm:text-3xl font-black tracking-tight !text-white">Congratulations! Ticket Verified</h2>
         <p className="mt-2 text-sm text-[#c8bdab]">Your ticket has been verified as a winning ticket.</p>
       </div>
 
@@ -104,8 +104,8 @@ function WinnerModal({ ticket, onVerifyAnother, onClose }) {
 
 function Detail({ label, value, mono, green, gold, small }) {
   return <div className="p-3 sm:p-4 border-b border-r border-white/10 min-w-0">
-    <div className="text-[9px] uppercase tracking-wider text-[#77718D]">{label}</div>
-    <div className={`mt-1 font-bold truncate ${small ? "text-[11px]" : "text-sm sm:text-base"} ${mono ? "font-mono text-[#F0EEF9]" : ""} ${green ? "text-[#00FF87] text-lg sm:text-xl" : ""} ${gold ? "text-[#FFD700]" : ""}`}>{value}</div>
+    <div className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider !text-[#D8CBAE]">{label}</div>
+    <div className={`mt-1 font-bold ${small ? "text-xs sm:text-sm whitespace-normal break-words leading-5" : "text-base sm:text-lg"} ${mono ? "font-mono !text-white truncate" : "!text-white"} ${green ? "!text-[#00FF87] text-lg sm:text-xl" : ""} ${gold ? "!text-[#FFD700]" : ""}`}>{value}</div>
   </div>;
 }
 
