@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, Gift, History, CheckCircle2, X, Smartphone, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiErrorDetail } from "@/lib/api";
@@ -34,6 +34,8 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [busy, setBusy] = useState(false);
   const [withdrawRequirementError, setWithdrawRequirementError] = useState("");
   const [withdrawReceipt, setWithdrawReceipt] = useState(null);
+  const [withdrawNotice, setWithdrawNotice] = useState(null);
+  const withdrawalAudioRef = useRef(null);
   const [withdrawOpen, setWithdrawOpen] = useState(focusSection === "withdraw");
   const [withdrawalFlowStage, setWithdrawalFlowStage] = useState(0);
 
@@ -144,6 +146,38 @@ export default function CashierPage({ focusSection = null } = {}) {
     } finally { setBusy(false); }
   };
 
+  const isStaff = ["super_admin", "admin", "sub_admin"].includes(String(user?.role || "").toLowerCase());
+
+  const playWithdrawalAlert = () => {
+    try {
+      const ctx = withdrawalAudioRef.current;
+      if (!ctx) return;
+      ctx.resume?.().catch(() => {});
+      [880, 660].forEach((frequency, index) => {
+        const oscillator = ctx.createOscillator();
+        const gain = ctx.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime + index * 0.18);
+        gain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + index * 0.18 + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + index * 0.18 + 0.14);
+        oscillator.connect(gain); gain.connect(ctx.destination);
+        oscillator.start(ctx.currentTime + index * 0.18);
+        oscillator.stop(ctx.currentTime + index * 0.18 + 0.15);
+      });
+    } catch {}
+  };
+
+  const showWithdrawalNotification = (notice) => {
+    setWithdrawNotice(notice);
+    playWithdrawalAlert();
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(notice.title, { body: notice.message, tag: notice.reference || "nexus-withdrawal" });
+      }
+    } catch {}
+  };
+
   const withdraw = async () => {
     setWithdrawRequirementError("");
     const amount = Number(wdAmt);
@@ -151,6 +185,19 @@ export default function CashierPage({ focusSection = null } = {}) {
     if (!wdPhone.trim()) return toast.error("Enter the withdrawal phone number");
     if (!destination.trim()) return toast.error("Enter payout destination");
     if (amount > Number(status?.available_balance || 0)) return toast.error("Insufficient available balance");
+    if (isStaff) {
+      // Unlock audio synchronously from the staff member's button tap; play only after the API accepts the request.
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass && !withdrawalAudioRef.current) withdrawalAudioRef.current = new AudioContextClass();
+        withdrawalAudioRef.current?.resume?.();
+      } catch {}
+      try {
+        if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission();
+      } catch {}
+      await submitWithdrawal();
+      return;
+    }
     setWithdrawalFlowStage(1);
   };
 
@@ -160,17 +207,28 @@ export default function CashierPage({ focusSection = null } = {}) {
     try {
       const r = await api.post("/wallet/withdraw", { amount, method: withdrawMethod, phone_number: wdPhone.trim(), destination: destination.trim() });
       setBalance(r.data.balance);
-      toast.success("Withdrawal submitted");
-      if (["super_admin", "admin", "sub_admin"].includes(user?.role)) {
+      const payoutStatus = String(r.data.status || "pending").toLowerCase();
+      const confirmedPaid = payoutStatus === "paid" || payoutStatus === "success" || payoutStatus === "completed";
+      const amountText = fmt(r.data.withdrawn ?? amount);
+      const message = confirmedPaid
+        ? `Payment received for ${amountText} to ${wdPhone.trim()}.`
+        : `Withdrawal request received for ${amountText} to ${wdPhone.trim()}. Payout is awaiting provider confirmation.`;
+      if (isStaff) {
+        showWithdrawalNotification({
+          title: selectedWithdraw.label === "MTN MoMo" ? "MTN MoMo" : selectedWithdraw.label === "Telecel Cash" ? "T-CASH" : "AirtelTigo Money",
+          message, reference: r.data.reference || "—",
+          status: confirmedPaid ? "paid" : "pending",
+        });
         setWithdrawReceipt({
           amount: Number(r.data.withdrawn ?? amount),
           method: selectedWithdraw.label,
           destination: destination.trim(),
           reference: r.data.reference || "—",
-          status: r.data.status || "pending",
+          status: payoutStatus,
           time: new Date().toLocaleString(),
         });
       }
+      toast.success(confirmedPaid ? "Withdrawal paid" : "Withdrawal request submitted");
       setWdAmt(""); setWdPhone(""); setDestination(""); setWithdrawalFlowStage(0);
       await Promise.all([load(), reload()]);
     } catch (e) {
@@ -183,12 +241,25 @@ export default function CashierPage({ focusSection = null } = {}) {
 
   return (
     <div>
+      {withdrawNotice && (
+        <div className="fixed top-3 left-3 right-3 z-[160] mx-auto max-w-xl rounded-2xl border border-emerald-200 bg-white/95 p-3 text-slate-900 shadow-2xl backdrop-blur" role="status" aria-live="polite">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><Smartphone size={21}/></div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2"><b className="text-sm">{withdrawNotice.title}</b><span className="text-[10px] text-slate-500">now</span></div>
+              <p className="mt-0.5 text-xs leading-relaxed">{withdrawNotice.message}</p>
+              <p className="mt-1 text-[10px] text-slate-500">Ref: {withdrawNotice.reference} · {withdrawNotice.status.toUpperCase()}</p>
+            </div>
+            <button type="button" onClick={() => setWithdrawNotice(null)} className="rounded-lg p-1 text-slate-500" aria-label="Dismiss notification"><X size={16}/></button>
+          </div>
+        </div>
+      )}
       {withdrawReceipt && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-sm overflow-hidden rounded-[28px] bg-white text-slate-900 shadow-2xl">
             <div className="bg-[#00A651] px-5 py-5 text-white relative">
               <button type="button" onClick={() => setWithdrawReceipt(null)} className="absolute right-3 top-3 rounded-full p-1 hover:bg-white/15" aria-label="Close"><X size={20}/></button>
-              <div className="flex items-center gap-3"><div className="h-12 w-12 rounded-full bg-white/20 flex items-center justify-center"><CheckCircle2 size={30}/></div><div><div className="text-xs font-bold uppercase tracking-wider opacity-90">NexusBet</div><div className="text-xl font-black">Withdrawal Request</div></div></div>
+              <div className="flex items-center gap-3"><div className="h-12 w-12 rounded-full bg-white/20 flex items-center justify-center"><CheckCircle2 size={30}/></div><div><div className="text-xs font-bold uppercase tracking-wider opacity-90">NexusBet</div><div className="text-xl font-black">{String(withdrawReceipt.status).toLowerCase() === "paid" ? "Withdrawal Successful" : "Withdrawal Submitted"}</div></div></div>
               <div className="mt-5 text-center"><div className="text-xs opacity-80">Amount requested</div><div className="text-4xl font-black mt-1">{fmt(withdrawReceipt.amount)}</div></div>
             </div>
             <div className="p-5 space-y-3 text-sm">

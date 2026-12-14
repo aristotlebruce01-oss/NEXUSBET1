@@ -24,14 +24,18 @@ export default function OpenBetPage() {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Unable to load your bets");
     } finally { setLoading(false); setRefreshing(false); }
   };
-  useEffect(() => { load(true); const timer = setInterval(() => load(true), 12000); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    load(true);
+    const timer = setInterval(() => load(true), 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   const open = useMemo(() => tickets.filter((t) => !isSettled(t) && ["open", "active", "pending", "live"].includes(String(t.status || "").toLowerCase())), [tickets]);
   const history = useMemo(() => tickets.filter(isSettled), [tickets]);
   const won = history.filter((t) => ["won"].includes(String(t.status).toLowerCase()));
   const lost = history.filter((t) => ["lost"].includes(String(t.status).toLowerCase()));
   const cashed = history.filter((t) => ["cashed_out", "cashout"].includes(String(t.status).toLowerCase()));
-  const visibleOpen = open.filter((t) => openFilter === "all" || (openFilter === "cashout" ? Boolean(t.cashout_available || t.cash_out_available) : (t.selections || []).some((s) => String(s.event_status || "").toLowerCase() === "live")));
+  const visibleOpen = open.filter((t) => openFilter === "all" || (openFilter === "cashout" ? Boolean(t.cashout_available || t.cash_out_available) : (t.selections || []).some((s) => ["live", "halftime", "ht", "half_time"].includes(String(s.event_status || "").toLowerCase()))));
   const visibleHistory = history.filter((t) => historyFilter === "all" || (historyFilter === "won" ? t.status === "won" : historyFilter === "lost" ? t.status === "lost" : ["cashed_out", "cashout"].includes(String(t.status).toLowerCase())));
 
   const deleteOne = async (ticket) => {
@@ -56,7 +60,17 @@ export default function OpenBetPage() {
       <div className="space-y-2 py-3">{(ticket.selections || []).map((selection, index) => <div key={`${selection.event_id}-${index}`} className="rounded-xl bg-slate-50 p-3">
         <div className="flex items-center gap-2 text-sm">{settled && String(ticket.status).toLowerCase()==="won" && <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white"><span className="text-sm font-black leading-none">✓</span></span>}<div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2"><span className="truncate font-semibold">{selection.home || "Home"}</span><span className="text-[10px] text-slate-400">VS</span><span className="truncate text-right font-semibold">{selection.away || "Away"}</span></div></div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"><span>{marketLabel(selection.market, selection.selection)}</span><span className="font-mono font-bold text-cyan-800">@ {Number(selection.odds || 0).toFixed(2)}</span></div>
-        {selection.event_status && <div className={`mt-1 text-[11px] font-semibold ${String(selection.event_status).toLowerCase()==="live"?"text-emerald-600":"text-slate-500"}`}>{String(selection.event_status).toLowerCase()==="live"?"Live":String(selection.event_status).toUpperCase()} {selection.score ? `· ${selection.score.home ?? 0}:${selection.score.away ?? 0}` : ""}</div>}
+        {selection.event_status && (() => {
+          const phase = String(selection.event_status).toLowerCase();
+          const live = phase === "live";
+          const halftime = phase === "halftime" || phase === "ht" || phase === "half_time";
+          const minute = Number(selection.minute);
+          const minuteLabel = Number.isFinite(minute) && minute > 0 ? ` · ${minute}'` : "";
+          return <div className={`mt-1 text-[11px] font-semibold ${live || halftime ? "text-emerald-600" : "text-slate-500"}`}>
+            {halftime ? `Half Time${minuteLabel}` : live ? `Live${minuteLabel}` : phase.toUpperCase()}
+            {selection.score ? ` · ${selection.score.home ?? 0}:${selection.score.away ?? 0}` : ""}
+          </div>;
+        })()}
       </div>)}</div>
       <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-sm"><div><span className="block text-xs text-slate-500">Stake</span><b className="tabular-nums">{money(ticket.stake)}</b></div><div><span className="block text-xs text-slate-500">Total odds</span><b className="font-mono">{Number(ticket.total_odds || 1).toFixed(2)}</b></div><div><span className="block text-xs text-slate-500">{settled ? "Payout" : "Potential win"}</span><b className="tabular-nums text-emerald-700">{money(settled ? ticket.payout : ticket.potential_win)}</b></div></div>
       {settled && String(ticket.status).toLowerCase() === "won" && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("nexus:ticket-won", { detail: { ...ticket, ticket_id: ticket.id, verification_timestamp: ticket.settled_at || ticket.created_at } }))} className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-800"><CheckCircle2 size={16} className="mr-2 inline"/>View Congratulations</button>}
