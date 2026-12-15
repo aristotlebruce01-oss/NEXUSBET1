@@ -51,7 +51,7 @@ const fixtureMarketOdds = (event, selection, market = "") => {
   if (/^\d-\d$/.test(selection)) {
     const [h,a]=selection.split("-").map(Number);
     const probability=poisson(h,homeLambda)*poisson(a,awayLambda);
-    return Math.max(2.8, Number((margin/Math.max(probability,1e-12)).toFixed(2)));
+    return Math.min(250, Math.max(2.8, Number((margin/Math.max(probability,1e-12)).toFixed(2))));
   }
   if (market === "draw_no_bet") {
     const pH = sumFt((h, a) => h > a);
@@ -283,7 +283,7 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     if (String(event.phase||event.status||"").toLowerCase().includes("live") || event.is_live===true) return toast.error("Odds are locked while the match is live");
     const odds=market==="match_result"?pickOdds(event,selection):market==="double_chance"?doubleChanceOdds(pickOdds(event,"home"),pickOdds(event,"draw"),pickOdds(event,"away"))[selection==="dc_team_1"?"homeDraw":selection==="dc_12"?"homeAway":"awayDraw"]:fixtureMarketOdds(event,selection,market);
     if(!odds)return toast.error("Odds unavailable for this selection");
-    setLoadedTicket(null); setSelections(cur=>{const other=cur.filter(x=>x.event_id!==event.id);const existing=cur.find(x=>x.event_id===event.id);const next=existing?.market===market&&existing?.selection===selection?other:[...other,{event_id:event.id,market,selection,odds,home:event.home,away:event.away,league:event.league}];try{localStorage.setItem("nexus_slip_selections",JSON.stringify(next));}catch{} window.dispatchEvent(new CustomEvent("nexus:slip-selections",{detail:next}));return next;});
+    setLoadedTicket(null); setSelections(cur=>{const other=cur.filter(x=>x.event_id!==event.id);const existing=cur.find(x=>x.event_id===event.id);const next=existing?.market===market&&existing?.selection===selection?other:[...other,{event_id:event.id,market,selection,odds,home:event.home,away:event.away,league:event.league,kickoff_at:event.kickoff_at||event.start_time||event.kickoff||null}];try{localStorage.setItem("nexus_slip_selections",JSON.stringify(next));}catch{} window.dispatchEvent(new CustomEvent("nexus:slip-selections",{detail:next}));return next;});
   };
   const calculatedSelectionOdds=selections.reduce((a,x)=>a*Number(x.odds||1),1); const totalOdds=(loadedTicket?.booking_code===bookingCode.trim().toUpperCase() && Number(loadedTicket?.total_odds)>0) ? Number(loadedTicket.total_odds) : calculatedSelectionOdds; const amount=Number(stake||0); const potential=amount*totalOdds;
   const createBooking=async()=>{if(!selections.length)return toast.error("Select at least one match");setBusy(true);try{const r=await api.post("/tickets",{selections:selections.map(({event_id,market,selection})=>({event_id,market,selection})),stake:0});setBookingCode(r.data.ticket.booking_code);setLoadedTicket(r.data.ticket);toast.success(`Booking code ${r.data.ticket.booking_code} generated`)}catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Could not generate booking code")}finally{setBusy(false)}};
@@ -296,7 +296,7 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     {liveNow&&<div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-center text-xs font-black tracking-wide text-amber-300"><Shield size={14} className="inline mr-1"/> {event.status==="halftime"?"HALF TIME · ODDS LOCKED":"LIVE SCORE UPDATE · ODDS LOCKED"}</div>}<div className={`grid ${["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"grid-cols-2":"grid-cols-3"} gap-2 mt-3`}><Market event={event} market="match_result" selection="home" label={["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"Home Win":"Home"} odds={home}/>{!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&<Market event={event} market="match_result" selection="draw" label="Draw" odds={draw}/>}<Market event={event} market="match_result" selection="away" label={["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"Away Win":"Away"} odds={away}/></div>
     {expanded[event.id]&&!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&(
       <div className="mt-4 border-t border-white/10 pt-4 space-y-4">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-nowrap gap-1.5 overflow-x-auto whitespace-nowrap pb-2">
           {[
             ["all","All Markets"],
             ["main","Main"],
@@ -304,10 +304,10 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
             ["handicap","Handicaps"],
             ["halftime","Half-Time"],
             ["combo","Combos"],
-            ["specials","Team Specials"],
+            ["correct_score","Correct Score"],
             ["corners_cards","Corners & Cards"],
           ].map(([k,lbl])=>(
-            <button key={k} type="button" onClick={()=>setMarketTab(k)} className={`rounded-full px-3 py-1 text-[11px] font-bold border ${marketTab===k?"bg-[#00E5FF] text-black border-[#00E5FF]":"border-white/10 bg-[#221c46]/60 text-[#A29DBE] hover:text-white"}`}>{lbl}</button>
+            <button key={k} type="button" onClick={()=>setMarketTab(k)} className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold border ${marketTab===k?"bg-[#00E5FF] text-black border-[#00E5FF]":"border-white/10 bg-[#221c46]/60 text-[#A29DBE] hover:text-white"}`}>{lbl}</button>
           ))}
         </div>
 
@@ -339,11 +339,15 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
             <div className="grid grid-cols-2 gap-2"><Market event={event} market="both_teams_score" selection="yes" label="GG Yes" odds={fixtureMarketOdds(event,"yes")}/><Market event={event} market="both_teams_score" selection="no" label="NG No" odds={fixtureMarketOdds(event,"no")}/></div>
           </div>
           <div>
-            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Correct Score</div>
+            {marketTab !== "correct_score" && <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Correct Score</div>}
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{SCORE_OPTIONS.map(s=><Market key={s} event={event} market="correct_score" selection={s} label={s} odds={fixtureMarketOdds(event,s)}/>)}</div>
           </div>
         </>}
 
+        {marketTab==="correct_score"&&<div>
+          <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Correct Score</div>
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{SCORE_OPTIONS.map(s=><Market key={s} event={event} market="correct_score" selection={s} label={s} odds={fixtureMarketOdds(event,s)}/>)}</div>
+        </div>}
         {(marketTab==="all"||marketTab==="handicap")&&<>
           <div>
             <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Asian Handicap</div>

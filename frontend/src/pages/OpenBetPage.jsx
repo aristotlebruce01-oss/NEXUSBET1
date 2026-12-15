@@ -60,6 +60,10 @@ export default function OpenBetPage() {
       <div className="space-y-2 py-3">{(ticket.selections || []).map((selection, index) => <div key={`${selection.event_id}-${index}`} className="rounded-xl bg-slate-50 p-3">
         <div className="flex items-center gap-2 text-sm">{settled && String(ticket.status).toLowerCase()==="won" && <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white"><span className="text-sm font-black leading-none">✓</span></span>}<div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2"><span className="truncate font-semibold">{selection.home || "Home"}</span><span className="text-[10px] text-slate-400">VS</span><span className="truncate text-right font-semibold">{selection.away || "Away"}</span></div></div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"><span>{marketLabel(selection.market, selection.selection)}</span><span className="font-mono font-bold text-cyan-800">@ {Number(selection.odds || 0).toFixed(2)}</span></div>
+        {selection.kickoff_at && (() => {
+          const kickoff = new Date(selection.kickoff_at);
+          return !Number.isNaN(kickoff.getTime()) ? <div className="mt-1 text-[11px] font-medium text-slate-500">Kick-off: {kickoff.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</div> : null;
+        })()}
         {selection.event_status && (() => {
           const phase = String(selection.event_status).toLowerCase();
           const live = phase === "live";

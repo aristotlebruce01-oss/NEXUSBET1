@@ -394,10 +394,10 @@ export default function CashierPage({ focusSection = null } = {}) {
               <div className="mt-5 text-center"><div className="text-xs opacity-80">Amount requested</div><div className="text-4xl font-black mt-1">{fmt(withdrawReceipt.amount)}</div></div>
             </div>
             <div className="p-5 space-y-3 text-sm">
-              <div className="flex justify-between gap-4"><span className="text-slate-500">Method</span><b>{withdrawReceipt.method}</b></div>
+              <div className="flex justify-between gap-4"><span className="text-slate-500">Method</span><b>MobileMoney</b></div>
               <div className="flex justify-between gap-4"><span className="text-slate-500">Destination</span><b className="text-right break-all">{withdrawReceipt.destination}</b></div>
               <div className="flex justify-between gap-4"><span className="text-slate-500">Reference</span><b className="text-right">{withdrawReceipt.reference}</b></div>
-              <div className="flex justify-between gap-4"><span className="text-slate-500">Status</span><span className="rounded-full bg-amber-100 px-3 py-1 font-bold text-amber-700 uppercase">{withdrawReceipt.status}</span></div>
+              <div className="flex justify-between gap-4"><span className="text-slate-500">Status</span><span className={`rounded-full px-3 py-1 font-bold uppercase ${String(withdrawReceipt.status).toLowerCase() === "paid" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{String(withdrawReceipt.status).toLowerCase() === "paid" ? "SUCCESSFUL" : String(withdrawReceipt.status).toUpperCase()}</span></div>
               <div className="border-t border-slate-200 pt-3 text-xs text-slate-500">{withdrawReceipt.time}</div>
               <button type="button" onClick={() => setWithdrawReceipt(null)} className="w-full rounded-xl bg-[#00A651] py-3 font-black text-white">Done</button>
             </div>
@@ -459,7 +459,7 @@ export default function CashierPage({ focusSection = null } = {}) {
               return (
                 <div className="mb-4 rounded-2xl border border-[#00E5FF]/25 bg-[#17142d] p-4" aria-live="polite">
                   <div className="mb-4 grid grid-cols-3 gap-2">
-                    {withdrawalStages.map((s) => {
+                    {withdrawalStages.filter((s) => s.id <= Math.max(1, ...approvedWithdrawalStages, 0) + 1).map((s) => {
                       const approved = approvedWithdrawalStages.includes(s.id);
                       const pending = stagePendingPayment?.stageId === s.id;
                       const active = withdrawalFlowStage === s.id;
@@ -492,10 +492,10 @@ export default function CashierPage({ focusSection = null } = {}) {
 
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#00E5FF]">Withdrawal stage {stage.id} of 3</div>
+                      
                       <h3 className="text-base font-black text-white">{stage.title}</h3>
                     </div>
-                    <span className="rounded-full bg-[#00E5FF]/10 px-3 py-1 text-xs font-black text-[#00E5FF]">Step {stage.id} / 3</span>
+                    
                   </div>
 
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#00E5FF]/30 bg-[#221c46] px-4 py-3">
@@ -583,9 +583,7 @@ export default function CashierPage({ focusSection = null } = {}) {
                     </div>
                   ) : (
                     <div>
-                      <p className="mb-3 text-xs text-[#A29DBE]">
-                        Complete payment of <strong className="text-white">{fmt(stage.amount)}</strong> for Stage {stage.id}. This stage must be approved before {isLastStage ? "submitting your withdrawal" : `Stage ${stage.id + 1} unlocks`}.
-                      </p>
+
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                         {availableStageMethods.map((m) => (
                           <button
