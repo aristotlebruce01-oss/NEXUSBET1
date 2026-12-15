@@ -11,17 +11,24 @@ const scoreOf = (e) => ({ home:Number(e?.score?.home ?? e?.home_score ?? 0), awa
 // combined outcome (home+draw or away+draw) receives the lower price.
 const doubleChanceOdds = (homeOdd, drawOdd, awayOdd) => {
   const values = [homeOdd, drawOdd, awayOdd].map(Number);
-  if (values.some((v) => !Number.isFinite(v) || v <= 1)) return { homeDraw: 1.25, awayDraw: 1.25 };
+  if (values.some((v) => !Number.isFinite(v) || v <= 1)) return { homeDraw: 1.25, homeAway: 1.25, awayDraw: 1.25 };
   const implied = values.map((v) => 1 / v);
   const total = implied.reduce((sum, value) => sum + value, 0);
   const probs = implied.map((value) => value / total);
   const margin = 1.04;
   const price = (probability) => Math.max(1.01, Number((margin / probability).toFixed(2)));
-  return { homeDraw: price(probs[0] + probs[1]), awayDraw: price(probs[1] + probs[2]) };
+  return {
+    homeDraw: price(probs[0] + probs[1]),
+    homeAway: price(probs[0] + probs[2]),
+    awayDraw: price(probs[1] + probs[2]),
+  };
 };
-const SCORE_OPTIONS = ["0-0","1-0","0-1","1-1","2-0","0-2","2-1","1-2","2-2","3-0","0-3","3-1","1-3","3-2","2-3","3-3","4-0","4-1","4-2","4-3","4-4","0-4","1-4","2-4","3-4"];
-const poisson = (n, lambda) => Math.exp(-lambda) * Math.pow(lambda, n) / [1,1,2,6,24,120][n];
-const fixtureMarketOdds = (event, selection) => {
+const SCORE_OPTIONS = Array.from({ length: 7 }, (_, h) =>
+  Array.from({ length: 7 }, (_, a) => `${h}-${a}`)
+).flat();
+const HT_FT_OPTIONS = ["1/1","1/X","1/2","X/1","X/X","X/2","2/1","2/X","2/2"];
+const poisson = (n, lambda) => Math.exp(-lambda) * Math.pow(lambda, n) / ([1,1,2,6,24,120,720][n] || 720);
+const fixtureMarketOdds = (event, selection, market = "") => {
   const homeOdd = Math.max(1.05, pickOdds(event,"home") || 1.9);
   const awayOdd = Math.max(1.05, pickOdds(event,"away") || 3.6);
   const drawOdd = Math.max(1.05, pickOdds(event,"draw") || 3.3);
@@ -31,11 +38,147 @@ const fixtureMarketOdds = (event, selection) => {
   const homeLambda = Math.max(0.65, Math.min(2.35, total * (0.5 + 0.5 * homeStrength/(1+homeStrength))));
   const awayLambda = Math.max(0.45, total-homeLambda);
   const margin = 1.08;
+  const clampPrice = (prob, min = 1.06, max = 35) => Math.max(min, Math.min(max, Number((margin / Math.max(prob, 0.015)).toFixed(2))));
+
+  const ftGrid = [];
+  for (let h = 0; h <= 5; h++) {
+    for (let a = 0; a <= 5; a++) {
+      ftGrid.push({ h, a, p: poisson(h, homeLambda) * poisson(a, awayLambda) });
+    }
+  }
+  const sumFt = (pred) => ftGrid.reduce((acc, g) => (pred(g.h, g.a) ? acc + g.p : acc), 0);
+
   if (/^\d-\d$/.test(selection)) {
     const [h,a]=selection.split("-").map(Number);
     const probability=poisson(h,homeLambda)*poisson(a,awayLambda);
     return Math.max(2.8, Number((margin/Math.max(probability,1e-12)).toFixed(2)));
   }
+  if (market === "draw_no_bet") {
+    const pH = sumFt((h, a) => h > a);
+    const pA = sumFt((h, a) => a > h);
+    const denom = Math.max(pH + pA, 0.05);
+    return clampPrice((selection === "home" ? pH : pA) / denom, 1.05, 12);
+  }
+  if (market === "asian_handicap") {
+    if (selection === "home_-0.5") return clampPrice(sumFt((h, a) => h > a), 1.08, 12);
+    if (selection === "away_+0.5") return clampPrice(sumFt((h, a) => a >= h), 1.08, 12);
+    if (selection === "home_+0.5") return clampPrice(sumFt((h, a) => h >= a), 1.08, 12);
+    if (selection === "away_-0.5") return clampPrice(sumFt((h, a) => a > h), 1.08, 12);
+    if (selection === "home_-1.5") return clampPrice(sumFt((h, a) => h - a >= 2), 1.18, 18);
+    if (selection === "away_+1.5") return clampPrice(sumFt((h, a) => h - a <= 1), 1.05, 10);
+    if (selection === "home_0" || selection === "away_0") {
+      const pH = sumFt((h, a) => h > a);
+      const pA = sumFt((h, a) => a > h);
+      return clampPrice((selection === "home_0" ? pH : pA) / Math.max(pH + pA, 0.05), 1.05, 12);
+    }
+  }
+  if (market === "european_handicap") {
+    if (selection === "eh_0_1_home") return clampPrice(sumFt((h, a) => h - a >= 2), 1.2, 18);
+    if (selection === "eh_0_1_draw") return clampPrice(sumFt((h, a) => h - a === 1), 1.8, 12);
+    if (selection === "eh_0_1_away") return clampPrice(sumFt((h, a) => a >= h), 1.08, 12);
+    if (selection === "eh_1_0_home") return clampPrice(sumFt((h, a) => h >= a), 1.08, 12);
+    if (selection === "eh_1_0_draw") return clampPrice(sumFt((h, a) => a - h === 1), 1.8, 12);
+    if (selection === "eh_1_0_away") return clampPrice(sumFt((h, a) => a - h >= 2), 1.2, 18);
+  }
+  if (market === "first_half_asian_handicap") {
+    const hl = homeLambda * 0.48, al = awayLambda * 0.48;
+    const sumFh = (pred) => {
+      let s = 0;
+      for (let h = 0; h <= 5; h++) for (let a = 0; a <= 5; a++) if (pred(h, a)) s += poisson(h, hl) * poisson(a, al);
+      return s;
+    };
+    if (selection === "fh_home_-0.5") return clampPrice(sumFh((h, a) => h > a), 1.15, 12);
+    if (selection === "fh_away_+0.5") return clampPrice(sumFh((h, a) => a >= h), 1.06, 10);
+    if (selection === "fh_home_+0.5") return clampPrice(sumFh((h, a) => h >= a), 1.06, 10);
+    if (selection === "fh_away_-0.5") return clampPrice(sumFh((h, a) => a > h), 1.15, 12);
+    if (selection === "fh_home_0" || selection === "fh_away_0") {
+      const pH = sumFh((h, a) => h > a), pA = sumFh((h, a) => a > h);
+      return clampPrice((selection === "fh_home_0" ? pH : pA) / Math.max(pH + pA, 0.05), 1.08, 10);
+    }
+  }
+  if (market === "first_half_over_under") {
+    const hl = homeLambda * 0.48, al = awayLambda * 0.48;
+    const [dir, raw] = selection.replace("fh_", "").split("_");
+    const threshold = Math.floor(Number(raw));
+    let over = 0;
+    for (let h = 0; h <= 5; h++) for (let a = 0; a <= 5; a++) if (h + a > threshold) over += poisson(h, hl) * poisson(a, al);
+    return clampPrice(dir === "over" ? over : 1 - over, 1.08, 12);
+  }
+  if (market === "ht_ft") {
+    const [ht, ft] = selection.split("/");
+    const hl = homeLambda * 0.48, al = awayLambda * 0.48;
+    const slH = homeLambda - hl, slA = awayLambda - al;
+    const matchRes = (h, a) => (h > a ? "1" : a > h ? "2" : "X");
+    let prob = 0;
+    for (let h1 = 0; h1 <= 4; h1++) for (let a1 = 0; a1 <= 4; a1++) {
+      if (matchRes(h1, a1) !== ht) continue;
+      const p1 = poisson(h1, hl) * poisson(a1, al);
+      for (let h2 = 0; h2 <= 4; h2++) for (let a2 = 0; a2 <= 4; a2++) {
+        if (matchRes(h1 + h2, a1 + a2) === ft) prob += p1 * poisson(h2, slH) * poisson(a2, slA);
+      }
+    }
+    return clampPrice(prob, 1.9, 45);
+  }
+  if (market === "combo_1x2_ou") {
+    const [res, dir, raw] = selection.split("_");
+    const thr = Math.floor(Number(raw));
+    const p = sumFt((h, a) => {
+      const okRes = res === "1" ? h > a : res === "2" ? a > h : h === a;
+      const okGoals = dir === "over" ? h + a > thr : h + a <= thr;
+      return okRes && okGoals;
+    });
+    return clampPrice(p, 1.5, 28);
+  }
+  if (market === "combo_1x2_btts") {
+    const [res, btts] = selection.split("_");
+    const p = sumFt((h, a) => {
+      const okRes = res === "1" ? h > a : res === "2" ? a > h : h === a;
+      const okBtts = btts === "yes" ? h > 0 && a > 0 : h === 0 || a === 0;
+      return okRes && okBtts;
+    });
+    return clampPrice(p, 1.45, 25);
+  }
+  if (market === "combo_dc_ou") {
+    const [dc, dir, raw] = selection.split("_");
+    const thr = Math.floor(Number(raw));
+    const p = sumFt((h, a) => {
+      const okDc = dc === "1X" ? h >= a : dc === "X2" ? a >= h : h !== a;
+      const okGoals = dir === "over" ? h + a > thr : h + a <= thr;
+      return okDc && okGoals;
+    });
+    return clampPrice(p, 1.25, 16);
+  }
+  if (market === "clean_sheet") {
+    if (selection === "home_yes") return clampPrice(Math.exp(-awayLambda), 1.15, 12);
+    if (selection === "home_no") return clampPrice(1 - Math.exp(-awayLambda), 1.08, 8);
+    if (selection === "away_yes") return clampPrice(Math.exp(-homeLambda), 1.15, 14);
+    if (selection === "away_no") return clampPrice(1 - Math.exp(-homeLambda), 1.06, 8);
+  }
+  if (market === "win_to_nil") {
+    if (selection === "home_yes") return clampPrice(sumFt((h, a) => h > 0 && a === 0), 1.5, 18);
+    if (selection === "away_yes") return clampPrice(sumFt((h, a) => a > 0 && h === 0), 1.6, 22);
+  }
+  if (market === "corners_over_under") {
+    const [_, dir, raw] = selection.split("_");
+    const cornerAvg = 9.4 + ((idSeed % 7) - 3) * 0.35;
+    const diff = Number(raw) - cornerAvg;
+    const overProb = 1 / (1 + Math.exp(diff * 0.55));
+    return clampPrice(dir === "over" ? overProb : 1 - overProb, 1.15, 6.5);
+  }
+  if (market === "corners_1x2") {
+    const pH = Math.min(0.68, Math.max(0.22, 0.42 + (homeLambda - awayLambda) * 0.14));
+    const pD = 0.14;
+    const pA = Math.max(0.15, 1 - pH - pD);
+    return clampPrice(selection === "corners_home" ? pH : selection === "corners_draw" ? pD : pA, 1.25, 9.5);
+  }
+  if (market === "cards_over_under") {
+    const [_, dir, raw] = selection.split("_");
+    const cardAvg = 4.3 + ((idSeed % 5) - 2) * 0.25;
+    const diff = Number(raw) - cardAvg;
+    const overProb = 1 / (1 + Math.exp(diff * 0.75));
+    return clampPrice(dir === "over" ? overProb : 1 - overProb, 1.15, 6.5);
+  }
+
   if (selection.startsWith("over_") || selection.startsWith("under_")) {
     const line=Number(selection.split("_")[1]); const threshold=Math.floor(line);
     let over=0; for(let h=0;h<=5;h++) for(let a=0;a<=5;a++) if(h+a>threshold) over+=poisson(h,homeLambda)*poisson(a,awayLambda);
@@ -54,10 +197,35 @@ const fixtureMarketOdds = (event, selection) => {
     return Number((margin/Math.max(probs[selection],0.02)).toFixed(2));
   }
   if(selection==="odd"||selection==="even") { let odd=0; for(let h=0;h<=5;h++) for(let a=0;a<=5;a++) if((h+a)%2) odd+=poisson(h,homeLambda)*poisson(a,awayLambda); return Number((margin/Math.max(selection==="odd"?odd:1-odd,0.02)).toFixed(2)); }
-  if(/^(home|away)_(over|under)_\d+(?:\.\d+)?$/.test(selection)) { const [side,direction,raw]=selection.split("_"); const lambda=side==="home"?homeLambda:awayLambda; const over=Array.from({length:6},(_,g)=>g>Number(raw)?poisson(g,lambda):0).reduce((a,b)=>a+b,0); return Number((margin/Math.max(direction==="over"?over:1-over,0.02)).toFixed(2)); }
+  if(/^(home|away)_(over|under)_\d+(?:\.\d+)?$/.test(selection)) { const [side,direction,raw]=selection.split("_"); const lambda=side==="home"?homeLambda:awayLambda; const thr=Math.floor(Number(raw)); const over=Array.from({length:6},(_,g)=>g>thr?poisson(g,lambda):0).reduce((a,b)=>a+b,0); return Number((margin/Math.max(direction==="over"?over:1-over,0.02)).toFixed(2)); }
   return 0;
 };
-const marketLabel = (m,s) => m === "match_result" ? ({home:"Home",draw:"Draw",away:"Away"}[s]||s) : m === "double_chance" ? (s === "dc_team_1" ? "DC Team 1 / Draw" : "DC Team 2 / Draw") : m === "correct_score" ? `Correct score ${s}` : m === "goals_over_under" ? (s.startsWith("over_") ? `Over ${s.slice(5)}` : `Under ${s.slice(6)}`) : m === "both_teams_score" ? (s === "yes" ? "GG Yes" : "NG No") : m === "first_half_result" ? `1st Half ${s}` : m === "team_goals" ? `${s.split("_")[0] === "home" ? "Home" : "Away"} ${s.split("_")[1]} ${s.split("_")[2]}` : m === "odd_even" ? `Total Goals ${s}` : m === "win_either_half" ? `${s === "home" ? "Home" : "Away"} to win either half` : `HT Draw / ${s === "win1" ? "Win 1" : "Win 2"}`;
+const marketLabel = (m,s) => {
+  if (m === "match_result") return ({home:"Home",draw:"Draw",away:"Away"}[s]||s);
+  if (m === "double_chance") return s === "dc_team_1" ? "DC 1X" : s === "dc_12" ? "DC 12" : "DC X2";
+  if (m === "draw_no_bet") return `DNB ${s === "home" ? "Home" : "Away"}`;
+  if (m === "correct_score") return `Correct score ${s}`;
+  if (m === "goals_over_under") return s.startsWith("over_") ? `Over ${s.slice(5)}` : `Under ${s.slice(6)}`;
+  if (m === "both_teams_score") return s === "yes" ? "GG Yes" : "NG No";
+  if (m === "asian_handicap") return `AH ${s.replace("_", " ")}`;
+  if (m === "european_handicap") return `EH ${s.replace("eh_", "").replace(/_/g, " ")}`;
+  if (m === "first_half_asian_handicap") return `1H AH ${s.replace("fh_", "").replace("_", " ")}`;
+  if (m === "ht_ft") return `HT/FT ${s}`;
+  if (m === "first_half_result") return `1st Half ${s}`;
+  if (m === "first_half_over_under") return `1H ${s.replace("fh_", "").replace("_", " ")}`;
+  if (m === "combo_1x2_ou") return `1X2 & O/U (${s.replace(/_/g, " ")})`;
+  if (m === "combo_1x2_btts") return `1X2 & GG/NG (${s.replace(/_/g, " ")})`;
+  if (m === "combo_dc_ou") return `DC & O/U (${s.replace(/_/g, " ")})`;
+  if (m === "team_goals") return `${s.split("_")[0] === "home" ? "Home" : "Away"} ${s.split("_")[1]} ${s.split("_")[2]}`;
+  if (m === "clean_sheet") return `Clean Sheet ${s.replace("_", " ")}`;
+  if (m === "win_to_nil") return `${s === "home_yes" ? "Home" : "Away"} Win to Nil`;
+  if (m === "corners_over_under") return `Corners ${s.replace("corners_", "").replace("_", " ")}`;
+  if (m === "corners_1x2") return `Corners 1X2 (${s.replace("corners_", "")})`;
+  if (m === "cards_over_under") return `Bookings ${s.replace("cards_", "").replace("_", " ")}`;
+  if (m === "odd_even") return `Total Goals ${s}`;
+  if (m === "win_either_half") return `${s === "home" ? "Home" : "Away"} to win either half`;
+  return `HT Draw / ${s === "win1" ? "Win 1" : "Win 2"}`;
+};
 
 import TeamLogo from "@/components/TeamLogo";
 import VirtualTeamLogo from "@/components/VirtualTeamLogo";
@@ -72,7 +240,7 @@ const HERO = "/nexusbet-player-banner.jpg";
 export default function SportsPage({ activeSection="home", teamSearch="", onResetSection }) {
   const { user, setBalance, reload } = useAuth();
   const [events,setEvents]=useState([]), [virtual,setVirtual]=useState([]), [loading,setLoading]=useState(true), [filter,setFilter]=useState("all"), [now,setNow]=useState(Date.now());
-  const [leagues,setLeagues]=useState([]), [leagueOpen,setLeagueOpen]=useState(null), [helpOpen,setHelpOpen]=useState(false), [selectedMatch,setSelectedMatch]=useState(null);
+  const [leagues,setLeagues]=useState([]), [leagueOpen,setLeagueOpen]=useState(null), [helpOpen,setHelpOpen]=useState(false), [selectedMatch,setSelectedMatch]=useState(null), [marketTab,setMarketTab]=useState("all");
   const [expanded,setExpanded]=useState({}), [selections,setSelections]=useState([]), [stake,setStake]=useState(""), [bookingCode,setBookingCode]=useState(""), [loadedTicket,setLoadedTicket]=useState(null), [busy,setBusy]=useState(false), [placedBetSummary,setPlacedBetSummary]=useState(null), [showMinimumStakeNotice,setShowMinimumStakeNotice]=useState(false), [myBetOpen,setMyBetOpen]=useState(false), [myBetPosition,setMyBetPosition]=useState(null);
   const myBetDragRef = useRef(null);
   const suppressMyBetClickRef = useRef(false);
@@ -113,7 +281,7 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
   const startingNext=events.filter(e=>String(e.status||"").toLowerCase()==="open"&&e.kickoff_at&&new Date(e.kickoff_at).getTime()>=Date.now()).sort((a,b)=>new Date(a.kickoff_at)-new Date(b.kickoff_at)).slice(0,8);
   const toggleSelection=(event,market,selection)=>{
     if (String(event.phase||event.status||"").toLowerCase().includes("live") || event.is_live===true) return toast.error("Odds are locked while the match is live");
-    const odds=market==="match_result"?pickOdds(event,selection):market==="double_chance"?doubleChanceOdds(pickOdds(event,"home"),pickOdds(event,"draw"),pickOdds(event,"away"))[selection==="dc_team_1"?"homeDraw":"awayDraw"]:fixtureMarketOdds(event,selection);
+    const odds=market==="match_result"?pickOdds(event,selection):market==="double_chance"?doubleChanceOdds(pickOdds(event,"home"),pickOdds(event,"draw"),pickOdds(event,"away"))[selection==="dc_team_1"?"homeDraw":selection==="dc_12"?"homeAway":"awayDraw"]:fixtureMarketOdds(event,selection,market);
     if(!odds)return toast.error("Odds unavailable for this selection");
     setLoadedTicket(null); setSelections(cur=>{const other=cur.filter(x=>x.event_id!==event.id);const existing=cur.find(x=>x.event_id===event.id);const next=existing?.market===market&&existing?.selection===selection?other:[...other,{event_id:event.id,market,selection,odds,home:event.home,away:event.away,league:event.league}];try{localStorage.setItem("nexus_slip_selections",JSON.stringify(next));}catch{} window.dispatchEvent(new CustomEvent("nexus:slip-selections",{detail:next}));return next;});
   };
@@ -126,8 +294,193 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     <div className="flex items-center justify-between"><span className="text-[10px] font-black uppercase tracking-wider text-[#00E5FF]">{event.sport||"Football"}</span><span className="text-[10px] text-[#A29DBE]"><Radio size={11} className="inline mr-1"/>{event.status==="halftime"?"HT":(event.phase||event.status||"scheduled")}{event.status==="live"?` · ${event.minute??0}'`:""}</span></div>
     <button type="button" className="w-full text-left mt-3" onClick={()=>{setSelectedMatch(event);setExpanded(c=>({...c,[event.id]:true}));}}><div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2"><div className="flex items-center gap-2"><Logo name={event.home} logoUrl={isVirtual?undefined:event.home_logo_url} size={38}/><span className="font-semibold text-sm">{event.home}</span></div><span className="text-[#FFD700] font-black">{["live","halftime"].includes(String(event.status||"").toLowerCase()) ? `${sc.home}:${sc.away}` : "VS"}</span><div className="flex items-center justify-end gap-2"><span className="font-semibold text-sm text-right">{event.away}</span><Logo name={event.away} logoUrl={isVirtual?undefined:event.away_logo_url} size={38}/></div></div><p className="text-xs text-[#6E688D] mt-2">{event.league||"League"} · {event.status==="halftime" ? "Half Time" : event.status==="live" ? `${event.minute??0}' live` : event.kickoff_at ? new Date(event.kickoff_at).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}) : "Scheduled"}</p></button>
     {liveNow&&<div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-center text-xs font-black tracking-wide text-amber-300"><Shield size={14} className="inline mr-1"/> {event.status==="halftime"?"HALF TIME · ODDS LOCKED":"LIVE SCORE UPDATE · ODDS LOCKED"}</div>}<div className={`grid ${["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"grid-cols-2":"grid-cols-3"} gap-2 mt-3`}><Market event={event} market="match_result" selection="home" label={["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"Home Win":"Home"} odds={home}/>{!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&<Market event={event} market="match_result" selection="draw" label="Draw" odds={draw}/>}<Market event={event} market="match_result" selection="away" label={["basketball","tennis"].includes(String(event.sport||"").toLowerCase())?"Away Win":"Away"} odds={away}/></div>
-    {!liveNow&&expanded[event.id]&&!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&<div className="mt-4 border-t border-white/10 pt-4 space-y-4"><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Double Chance</div><div className="grid grid-cols-2 gap-2"><Market event={event} market="double_chance" selection="dc_team_1" label={`${event.home} / Draw`} odds={dcOdds.homeDraw}/><Market event={event} market="double_chance" selection="dc_team_2" label={`${event.away} / Draw`} odds={dcOdds.awayDraw}/></div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Over / Under Goals</div><div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{["0.5","1.5","2.5","3.5","4.5","5.5"].flatMap(line=>[<Market key={`o${line}`} event={event} market="goals_over_under" selection={`over_${line}`} label={`Over ${line}`} odds={fixtureMarketOdds(event,`over_${line}`)}/>,<Market key={`u${line}`} event={event} market="goals_over_under" selection={`under_${line}`} label={`Under ${line}`} odds={fixtureMarketOdds(event,`under_${line}`)}/>])}</div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">GG / NG</div><div className="grid grid-cols-2 gap-2"><Market event={event} market="both_teams_score" selection="yes" label="GG Yes" odds={fixtureMarketOdds(event,"yes")}/><Market event={event} market="both_teams_score" selection="no" label="NG No" odds={fixtureMarketOdds(event,"no")}/></div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Correct Score</div><div className="grid grid-cols-3 sm:grid-cols-4 gap-2">{SCORE_OPTIONS.map(s=><Market key={s} event={event} market="correct_score" selection={s} label={s} odds={fixtureMarketOdds(event,s)}/>)}</div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">HT / FT</div><div className="grid grid-cols-2 gap-2"><Market event={event} market="ht_draw_ft" selection="win1" label="HT Draw / Win 1" odds={fixtureMarketOdds(event,"win1")}/><Market event={event} market="ht_draw_ft" selection="win2" label="HT Draw / Win 2" odds={fixtureMarketOdds(event,"win2")}/></div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">First Half Result</div><div className="grid grid-cols-3 gap-2">{["home","draw","away"].map(side=><Market key={`fh-${side}`} event={event} market="first_half_result" selection={side} label={side === "home" ? "1st Half 1" : side === "draw" ? "1st Half X" : "1st Half 2"} odds={fixtureMarketOdds(event,side)}/>)}</div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Team Goals</div><div className="grid grid-cols-2 gap-2">{["home_over_0.5","home_under_1.5","away_over_0.5","away_under_1.5"].map(sel=><Market key={sel} event={event} market="team_goals" selection={sel} label={`${sel.startsWith("home") ? event.home : event.away} ${sel.split("_")[1]} ${sel.split("_")[2]}`} odds={fixtureMarketOdds(event,sel)}/>)}</div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Total Goals Odd / Even</div><div className="grid grid-cols-2 gap-2">{["odd","even"].map(sel=><Market key={sel} event={event} market="odd_even" selection={sel} label={sel.toUpperCase()} odds={fixtureMarketOdds(event,sel)}/>)}</div></div><div><div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Win Either Half</div><div className="grid grid-cols-2 gap-2">{["home","away"].map(sel=><Market key={`weh-${sel}`} event={event} market="win_either_half" selection={sel} label={`${sel === "home" ? event.home : event.away} to win either half`} odds={fixtureMarketOdds(event,sel)}/>)}</div></div></div>}
-    <div className="mt-3 flex justify-between text-[11px] text-[#A29DBE]"><span><Clock3 size={12} className="inline mr-1"/>{event.status||"scheduled"}</span>{!liveNow&&<button onClick={()=>setExpanded(c=>({...c,[event.id]:!c[event.id]}))} className="text-[#00E5FF]">{expanded[event.id]?<><ChevronUp size={13} className="inline"/> Hide markets</>:<><ChevronDown size={13} className="inline"/> More markets</>}</button>}</div>
+    {expanded[event.id]&&!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&(
+      <div className="mt-4 border-t border-white/10 pt-4 space-y-4">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            ["all","All Markets"],
+            ["main","Main"],
+            ["goals","Goals & Score"],
+            ["handicap","Handicaps"],
+            ["halftime","Half-Time"],
+            ["combo","Combos"],
+            ["specials","Team Specials"],
+            ["corners_cards","Corners & Cards"],
+          ].map(([k,lbl])=>(
+            <button key={k} type="button" onClick={()=>setMarketTab(k)} className={`rounded-full px-3 py-1 text-[11px] font-bold border ${marketTab===k?"bg-[#00E5FF] text-black border-[#00E5FF]":"border-white/10 bg-[#221c46]/60 text-[#A29DBE] hover:text-white"}`}>{lbl}</button>
+          ))}
+        </div>
+
+        {(marketTab==="all"||marketTab==="main")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Double Chance (1X, 12, X2)</div>
+            <div className="grid grid-cols-3 gap-2">
+              <Market event={event} market="double_chance" selection="dc_team_1" label="1X" odds={dcOdds.homeDraw}/>
+              <Market event={event} market="double_chance" selection="dc_12" label="12" odds={dcOdds.homeAway}/>
+              <Market event={event} market="double_chance" selection="dc_team_2" label="X2" odds={dcOdds.awayDraw}/>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Draw No Bet (DNB)</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Market event={event} market="draw_no_bet" selection="home" label={`${event.home} (DNB)`} odds={fixtureMarketOdds(event,"home","draw_no_bet")}/>
+              <Market event={event} market="draw_no_bet" selection="away" label={`${event.away} (DNB)`} odds={fixtureMarketOdds(event,"away","draw_no_bet")}/>
+            </div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="goals")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Over / Under Goals</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{["0.5","1.5","2.5","3.5","4.5","5.5"].flatMap(line=>[<Market key={`o${line}`} event={event} market="goals_over_under" selection={`over_${line}`} label={`Over ${line}`} odds={fixtureMarketOdds(event,`over_${line}`)}/>,<Market key={`u${line}`} event={event} market="goals_over_under" selection={`under_${line}`} label={`Under ${line}`} odds={fixtureMarketOdds(event,`under_${line}`)}/>])}</div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">GG / NG (Both Teams to Score)</div>
+            <div className="grid grid-cols-2 gap-2"><Market event={event} market="both_teams_score" selection="yes" label="GG Yes" odds={fixtureMarketOdds(event,"yes")}/><Market event={event} market="both_teams_score" selection="no" label="NG No" odds={fixtureMarketOdds(event,"no")}/></div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Correct Score</div>
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{SCORE_OPTIONS.map(s=><Market key={s} event={event} market="correct_score" selection={s} label={s} odds={fixtureMarketOdds(event,s)}/>)}</div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="handicap")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Asian Handicap</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[["home_-0.5",`${event.home} -0.5`],["away_+0.5",`${event.away} +0.5`],["home_0",`${event.home} 0.0`],["away_0",`${event.away} 0.0`],["home_+0.5",`${event.home} +0.5`],["away_-0.5",`${event.away} -0.5`],["home_-1.5",`${event.home} -1.5`],["away_+1.5",`${event.away} +1.5`]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="asian_handicap" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"asian_handicap")}/>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Handicap (3-Way European)</div>
+            <div className="grid grid-cols-3 gap-2">
+              {[["eh_0_1_home","0:1 Home"],["eh_0_1_draw","0:1 Draw"],["eh_0_1_away","0:1 Away"],["eh_1_0_home","1:0 Home"],["eh_1_0_draw","1:0 Draw"],["eh_1_0_away","1:0 Away"]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="european_handicap" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"european_handicap")}/>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1st Half Asian Handicap</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[["fh_home_-0.5",`1H ${event.home} -0.5`],["fh_away_+0.5",`1H ${event.away} +0.5`],["fh_home_0",`1H ${event.home} 0.0`],["fh_away_0",`1H ${event.away} 0.0`],["fh_home_+0.5",`1H ${event.home} +0.5`],["fh_away_-0.5",`1H ${event.away} -0.5`]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="first_half_asian_handicap" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"first_half_asian_handicap")}/>
+              ))}
+            </div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="halftime")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Half-Time / Full-Time (HT/FT)</div>
+            <div className="grid grid-cols-3 gap-2">
+              {HT_FT_OPTIONS.map(sel=><Market key={sel} event={event} market="ht_ft" selection={sel} label={sel} odds={fixtureMarketOdds(event,sel,"ht_ft")}/>)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1st Half 1X2</div>
+            <div className="grid grid-cols-3 gap-2">{["home","draw","away"].map(side=><Market key={`fh-${side}`} event={event} market="first_half_result" selection={side} label={side === "home" ? "1st Half 1" : side === "draw" ? "1st Half X" : "1st Half 2"} odds={fixtureMarketOdds(event,side)}/>)}</div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1st Half Over / Under</div>
+            <div className="grid grid-cols-2 gap-2">
+              {["0.5","1.5","2.5"].flatMap(line=>[
+                <Market key={`fho${line}`} event={event} market="first_half_over_under" selection={`fh_over_${line}`} label={`1H Over ${line}`} odds={fixtureMarketOdds(event,`fh_over_${line}`,"first_half_over_under")}/>,
+                <Market key={`fhu${line}`} event={event} market="first_half_over_under" selection={`fh_under_${line}`} label={`1H Under ${line}`} odds={fixtureMarketOdds(event,`fh_under_${line}`,"first_half_over_under")}/>
+              ])}
+            </div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="combo")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1X2 &amp; Over/Under (2.5)</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[["1_over_2.5","1 & Over 2.5"],["1_under_2.5","1 & Under 2.5"],["X_over_2.5","X & Over 2.5"],["X_under_2.5","X & Under 2.5"],["2_over_2.5","2 & Over 2.5"],["2_under_2.5","2 & Under 2.5"]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="combo_1x2_ou" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"combo_1x2_ou")}/>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1X2 &amp; GG/NG</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[["1_yes","1 & GG Yes"],["1_no","1 & NG No"],["X_yes","X & GG Yes"],["X_no","X & NG No"],["2_yes","2 & GG Yes"],["2_no","2 & NG No"]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="combo_1x2_btts" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"combo_1x2_btts")}/>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Double Chance &amp; Over/Under (2.5)</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[["1X_over_2.5","1X & Over 2.5"],["1X_under_2.5","1X & Under 2.5"],["12_over_2.5","12 & Over 2.5"],["12_under_2.5","12 & Under 2.5"],["X2_over_2.5","X2 & Over 2.5"],["X2_under_2.5","X2 & Under 2.5"]].map(([sel,lbl])=>(
+                <Market key={sel} event={event} market="combo_dc_ou" selection={sel} label={lbl} odds={fixtureMarketOdds(event,sel,"combo_dc_ou")}/>
+              ))}
+            </div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="specials")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Home / Away Team Over/Under</div>
+            <div className="grid grid-cols-2 gap-2">{["home_over_0.5","home_under_0.5","home_over_1.5","home_under_1.5","away_over_0.5","away_under_0.5","away_over_1.5","away_under_1.5"].map(sel=><Market key={sel} event={event} market="team_goals" selection={sel} label={`${sel.startsWith("home") ? event.home : event.away} ${sel.split("_")[1]} ${sel.split("_")[2]}`} odds={fixtureMarketOdds(event,sel)}/>)}</div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Clean Sheet (Home / Away)</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Market event={event} market="clean_sheet" selection="home_yes" label={`${event.home} Clean Sheet Yes`} odds={fixtureMarketOdds(event,"home_yes","clean_sheet")}/>
+              <Market event={event} market="clean_sheet" selection="home_no" label={`${event.home} Clean Sheet No`} odds={fixtureMarketOdds(event,"home_no","clean_sheet")}/>
+              <Market event={event} market="clean_sheet" selection="away_yes" label={`${event.away} Clean Sheet Yes`} odds={fixtureMarketOdds(event,"away_yes","clean_sheet")}/>
+              <Market event={event} market="clean_sheet" selection="away_no" label={`${event.away} Clean Sheet No`} odds={fixtureMarketOdds(event,"away_no","clean_sheet")}/>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Win to Nil (Home / Away)</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Market event={event} market="win_to_nil" selection="home_yes" label={`${event.home} Win to Nil`} odds={fixtureMarketOdds(event,"home_yes","win_to_nil")}/>
+              <Market event={event} market="win_to_nil" selection="away_yes" label={`${event.away} Win to Nil`} odds={fixtureMarketOdds(event,"away_yes","win_to_nil")}/>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Total Goals Odd / Even &amp; Win Either Half</div>
+            <div className="grid grid-cols-2 gap-2">
+              {["odd","even"].map(sel=><Market key={sel} event={event} market="odd_even" selection={sel} label={sel.toUpperCase()} odds={fixtureMarketOdds(event,sel)}/>)}
+              {["home","away"].map(sel=><Market key={`weh-${sel}`} event={event} market="win_either_half" selection={sel} label={`${sel === "home" ? event.home : event.away} Win Either Half`} odds={fixtureMarketOdds(event,sel)}/>)}
+            </div>
+          </div>
+        </>}
+
+        {(marketTab==="all"||marketTab==="corners_cards")&&<>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Total Corners Over / Under</div>
+            <div className="grid grid-cols-2 gap-2">
+              {["8.5","9.5","10.5"].flatMap(line=>[
+                <Market key={`co${line}`} event={event} market="corners_over_under" selection={`corners_over_${line}`} label={`Corners Over ${line}`} odds={fixtureMarketOdds(event,`corners_over_${line}`,"corners_over_under")}/>,
+                <Market key={`cu${line}`} event={event} market="corners_over_under" selection={`corners_under_${line}`} label={`Corners Under ${line}`} odds={fixtureMarketOdds(event,`corners_under_${line}`,"corners_over_under")}/>
+              ])}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">1X2 Corners</div>
+            <div className="grid grid-cols-3 gap-2">
+              <Market event={event} market="corners_1x2" selection="corners_home" label="Corners 1" odds={fixtureMarketOdds(event,"corners_home","corners_1x2")}/>
+              <Market event={event} market="corners_1x2" selection="corners_draw" label="Corners X" odds={fixtureMarketOdds(event,"corners_draw","corners_1x2")}/>
+              <Market event={event} market="corners_1x2" selection="corners_away" label="Corners 2" odds={fixtureMarketOdds(event,"corners_away","corners_1x2")}/>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-black uppercase text-[#00E5FF] mb-2">Total Bookings (Cards) Over / Under</div>
+            <div className="grid grid-cols-2 gap-2">
+              {["3.5","4.5","5.5"].flatMap(line=>[
+                <Market key={`bo${line}`} event={event} market="cards_over_under" selection={`cards_over_${line}`} label={`Cards Over ${line}`} odds={fixtureMarketOdds(event,`cards_over_${line}`,"cards_over_under")}/>,
+                <Market key={`bu${line}`} event={event} market="cards_over_under" selection={`cards_under_${line}`} label={`Cards Under ${line}`} odds={fixtureMarketOdds(event,`cards_under_${line}`,"cards_over_under")}/>
+              ])}
+            </div>
+          </div>
+        </>}
+      </div>
+    )}
+    <div className="mt-3 flex justify-between text-[11px] text-[#A29DBE]"><span><Clock3 size={12} className="inline mr-1"/>{event.status||"scheduled"}</span>{!["basketball","tennis"].includes(String(event.sport||"").toLowerCase())&&<button onClick={()=>setExpanded(c=>({...c,[event.id]:!c[event.id]}))} className="text-[#00E5FF]">{expanded[event.id]?<><ChevronUp size={13} className="inline"/> Hide markets</>:<><ChevronDown size={13} className="inline"/> More markets</>}</button>}</div>
   </div>};
   if (selectedMatch) return <section className="space-y-4">
     <button type="button" onClick={()=>setSelectedMatch(null)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 shadow-sm"><span aria-hidden="true">←</span> Back to matches</button>

@@ -265,6 +265,106 @@ function PermissionManager() {
   return <div className="nx-card p-5"><div className="flex items-center justify-between mb-4"><h2 className="font-display font-bold text-lg flex items-center gap-2"><ShieldCheck size={18} className="text-[#00E5FF]"/> Sub-Admin Permissions</h2><button onClick={load}><RefreshCw size={16}/></button></div>{users.length===0?<p className="text-sm text-[#A29DBE]">No Sub-Admin accounts found.</p>:<><select value={selected} onChange={e=>choose(e.target.value)} className="w-full bg-[#221c46] border border-[#00E5FF]/20 rounded-xl px-3 py-2.5"><option value="">Choose an account</option>{users.map(u=><option key={u.id} value={u.id}>{u.name||u.email}</option>)}</select>{selected&&<div className="mt-4 space-y-3">{Object.entries(groups).map(([group,items])=><div key={group}><p className="text-xs text-[#A29DBE] uppercase tracking-wider mb-2">{group.replaceAll('_',' ')}</p><div className="grid grid-cols-1 sm:grid-cols-2 gap-2">{items.map(x=><label key={x} className="flex items-center gap-2 text-sm bg-[#221c46] rounded-lg px-3 py-2"><input type="checkbox" checked={permissions.includes(x)} onChange={()=>toggle(x)}/>{x}</label>)}</div></div>)}<button onClick={save} disabled={saving} className="nx-btn-primary w-full py-2.5">{saving?'Saving...':'Save Permissions'}</button></div>}</>}</div>;
 }
 
+function PaymentApprovalPanel() {
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/admin/transactions?status=pending");
+      setPayments(data || []);
+    } catch (err) {
+      toast.error(formatApiErrorDetail(err.response?.data?.detail));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const reviewPayment = async (id, action) => {
+    const reason = action === "reject"
+      ? window.prompt("Enter rejection reason:")
+      : (window.prompt("Optional approval note:") || "");
+    if (action === "reject" && !reason?.trim()) return;
+    setBusyId(id);
+    try {
+      await api.post(`/admin/transactions/${id}/review?action=${action}&reason=${encodeURIComponent(reason || "")}`);
+      toast.success(action === "approve" ? "Payment approved by Super Admin" : "Payment rejected");
+      await load();
+    } catch (err) {
+      toast.error(formatApiErrorDetail(err.response?.data?.detail));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const methodLabel = (m) => ({ mtn: "MTN MoMo", telecel: "Telecel Cash", airteltigo: "AirtelTigo Money" })[m] || m;
+
+  return (
+    <div className="nx-card p-5 lg:col-span-2 border border-[#FFD700]/25">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="font-display font-bold text-lg flex items-center gap-2">
+            <Crown size={18} className="text-[#FFD700]" /> Super Admin Payment Approvals
+          </h2>
+          <p className="text-xs text-[#A29DBE] mt-1">
+            Pending payments awaiting Super Admin approval before the user can continue.
+          </p>
+        </div>
+        <button type="button" onClick={load} disabled={loading} aria-label="Refresh pending payments">
+          <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+        </button>
+      </div>
+      {payments.length === 0 ? (
+        <p className="text-sm text-[#A29DBE]">No pending payments awaiting approval.</p>
+      ) : (
+        <div className="space-y-3 max-h-[34rem] overflow-y-auto">
+          {payments.map((tx) => (
+            <div key={tx.id} className="bg-[#221c46] rounded-xl p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-lg font-black text-[#00E5FF]">{money(tx.amount)}</p>
+                  <p className="text-xs text-[#A29DBE]">{tx.user?.name || tx.user?.email || tx.user_id}</p>
+                  <p className="text-[10px] text-[#6E688D] mt-1">
+                    {tx.type} · {methodLabel(tx.method)} · {tx.phone_number ? `${tx.phone_number} · ` : ""}{tx.reference || "no reference"}
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#FFD700]/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-[#FFD700]">
+                  {tx.status}
+                </span>
+              </div>
+              <div className="flex gap-2 mt-4">
+                <button
+                  type="button"
+                  disabled={busyId === tx.id}
+                  onClick={() => reviewPayment(tx.id, "approve")}
+                  className="flex-1 rounded-lg bg-[#00FF87]/10 text-[#00FF87] py-2 text-xs font-semibold flex items-center justify-center gap-1"
+                >
+                  <Check size={13} />
+                  {busyId === tx.id ? "Approving..." : "Approve Payment"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === tx.id}
+                  onClick={() => reviewPayment(tx.id, "reject")}
+                  className="flex-1 rounded-lg bg-[#FF3366]/10 text-[#FF3366] py-2 text-xs font-semibold flex items-center justify-center gap-1"
+                >
+                  <X size={13} /> Reject
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TransactionReview() {
   const [transactions,setTransactions]=useState([]),[loading,setLoading]=useState(false);
   const load=async()=>{setLoading(true);try{const [pending,approved]=await Promise.all([api.get('/admin/transactions?status=pending&transaction_type=withdrawal'),api.get('/admin/transactions?status=approved&transaction_type=withdrawal')]);setTransactions([...(pending.data||[]),...(approved.data||[])])}catch(err){toast.error(formatApiErrorDetail(err.response?.data?.detail))}finally{setLoading(false)}};
@@ -312,6 +412,7 @@ export default function AdminPage(){
       </details>
       <PayoutAccountsPanel canEdit={isAdmin}/>
       {isSuper&&<DepositCleanupPanel/>}
+      {isSuper&&<PaymentApprovalPanel/>}
       {(isAdmin||user?.permissions?.includes('transactions.review'))&&<TransactionReview/>}
       {(isAdmin||user?.permissions?.includes('reports.view'))&&<ReportsPanel/>}
       {(isAdmin||user?.permissions?.includes('users.view'))&&<details className="nx-card p-4 lg:col-span-2" open={false}>
