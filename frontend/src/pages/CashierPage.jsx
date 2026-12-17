@@ -125,13 +125,10 @@ export default function CashierPage({ focusSection = null } = {}) {
       const { data } = await api.post("/wallet/deposit", { amount, method: depositMethod, phone_number: depositPhone.trim() });
       setPendingPayment({ reference: data.reference, message: data.message || "Continue to VeloPay checkout to approve your payment." });
       setOtpRequired(false);
-      toast.success("Opening secure VeloPay checkout");
+      if (!data.checkout_url) throw new Error("VeloPay did not return a checkout link. Please contact support before retrying.");
+      toast.success("Opening secure VeloPay checkout...");
+      window.location.assign(data.checkout_url);
       await load();
-      if (data.checkout_url) {
-        window.location.assign(data.checkout_url);
-      } else {
-        throw new Error("VeloPay did not return a checkout URL.");
-      }
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start payment");
     } finally { setBusy(false); }
@@ -255,13 +252,10 @@ export default function CashierPage({ focusSection = null } = {}) {
         message: data.message || "Continue to VeloPay checkout to approve your payment.",
       });
       setStageOtpRequired(false);
-      toast.success("Opening secure VeloPay checkout");
+      if (!data.checkout_url) throw new Error("VeloPay did not return a checkout link. Please contact support before retrying.");
+      toast.success("Opening secure VeloPay checkout...");
+      window.location.assign(data.checkout_url);
       await load();
-      if (data.checkout_url) {
-        window.location.assign(data.checkout_url);
-      } else {
-        throw new Error("VeloPay did not return a checkout URL.");
-      }
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start stage payment");
     } finally {
@@ -428,7 +422,7 @@ export default function CashierPage({ focusSection = null } = {}) {
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="nx-card p-5 lg:col-span-2">
           <h2 className="font-black flex gap-2 items-center"><ArrowDownToLine className="text-[#00FF87]" /> Automatic Mobile Money Deposit</h2>
-          <p className="text-xs text-[#A29DBE] mt-1">Choose your network. You will be redirected to secure VeloPay checkout to approve your payment.</p>
+          <p className="text-xs text-[#A29DBE] mt-1">Choose your network. You will continue to VeloPay secure checkout to approve your mobile money payment.</p>
           <div className="grid grid-cols-3 gap-3 mt-4">
             {paymentMethods.map((m) => <button type="button" key={m.id} onClick={() => setDepositMethod(m.id)} className={`rounded-2xl p-3 border text-center transition-all ${depositMethod === m.id ? "bg-[#00E5FF] text-black border-[#00E5FF]" : "bg-[#221c46] border-white/10 hover:border-[#00E5FF]/50"}`}>
               <div className="h-14 rounded-xl bg-white flex items-center justify-center p-2">{DEPOSIT_IMAGES[m.id] ? <img src={DEPOSIT_IMAGES[m.id]} alt={m.label} className="max-h-11 max-w-full object-contain"/> : <span className="text-slate-800 font-black text-sm">G-MONEY</span>}</div>
@@ -441,7 +435,7 @@ export default function CashierPage({ focusSection = null } = {}) {
           {bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30) && <div className="mt-3 rounded-xl bg-[#00FF87]/10 border border-[#00FF87]/20 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><b>{fmt(depositAmount)}</b></div><div className="flex justify-between text-[#00FF87] mt-1"><span>First-deposit bonus (if eligible)</span><b>+{fmt(previewBonus)}</b></div></div>}
           <label className="text-xs text-[#A29DBE] block mt-3">Mobile money phone number</label>
           <input inputMode="tel" autoComplete="tel" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="0241234567" />
-          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting confirmation</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{otpRequired && <div className="mt-3"><label className="text-xs text-[#A29DBE] block">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter OTP"/><button type="button" disabled={busy || !depositOtp.trim()} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">{busy ? "Submitting..." : "Submit verification code"}</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy || !selectedDeposit || !paymentMethods.length} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Starting secure payment..." : `Pay with ${selectedDeposit?.label || "Mobile Money"}`}</button>}
+          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{otpRequired && <div className="mt-3"><label className="text-xs text-[#A29DBE] block">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter OTP"/><button type="button" disabled={busy || !depositOtp.trim()} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">{busy ? "Submitting..." : "Submit verification code"}</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy || !selectedDeposit || !paymentMethods.length} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Starting secure payment..." : `Pay with ${selectedDeposit?.label || "Mobile Money"}`}</button>}
           <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Never share your MoMo PIN or OTP with anyone.</p>
         </div>
 
