@@ -20,14 +20,13 @@ export default function CashierPage({ focusSection = null } = {}) {
   const { user, setBalance, reload } = useAuth();
   const [status, setStatus] = useState(null);
   const [txns, setTxns] = useState([]);
-  const [paymentMethods, setPaymentMethods] = useState([]);
-  const [depositMethod, setDepositMethod] = useState("mtn");
   const [withdrawMethod, setWithdrawMethod] = useState("mtn");
   const [depAmt, setDepAmt] = useState("");
   const [depositPhone, setDepositPhone] = useState("");
-  const [pendingPayment, setPendingPayment] = useState(null);
-  const [depositOtp, setDepositOtp] = useState("");
-  const [otpRequired, setOtpRequired] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("nexus_velora_pending") || "null"); }
+    catch { return null; }
+  });
   const [wdAmt, setWdAmt] = useState("");
   const [wdPhone, setWdPhone] = useState("");
   const [destination, setDestination] = useState("");
@@ -39,29 +38,21 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [withdrawOpen, setWithdrawOpen] = useState(focusSection === "withdraw");
   const [withdrawalFlowStage, setWithdrawalFlowStage] = useState(0);
   const [approvedWithdrawalStages, setApprovedWithdrawalStages] = useState([]);
-  const [stageMethod, setStageMethod] = useState("mtn");
   const [stagePhone, setStagePhone] = useState("");
   const [stagePendingPayment, setStagePendingPayment] = useState(null);
-  const [stageOtp, setStageOtp] = useState("");
-  const [stageOtpRequired, setStageOtpRequired] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [s, t, pm] = await Promise.all([
+      const [s, t] = await Promise.all([
         api.get("/wallet/status"),
         api.get("/wallet/transactions"),
-        api.get("/wallet/payment-methods"),
       ]);
       setStatus(s.data);
       setTxns(t.data || []);
-      setPaymentMethods(pm.data || []);
-      if ((pm.data || []).length && !(pm.data || []).some((m) => m.id === depositMethod)) {
-        setDepositMethod(pm.data[0].id);
-      }
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Unable to load wallet");
     }
-  }, [depositMethod]);
+  }, []);
 
   useEffect(() => {
     if (focusSection === "withdraw") setWithdrawOpen(true);
@@ -85,10 +76,6 @@ export default function CashierPage({ focusSection = null } = {}) {
   const previewBonus = bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30)
     ? Math.min(depositAmount, bonusCap)
     : 0;
-  const selectedDeposit = useMemo(
-    () => paymentMethods.find((x) => x.id === depositMethod) || paymentMethods[0],
-    [paymentMethods, depositMethod]
-  );
   const selectedWithdraw = useMemo(
     () => WITHDRAW_METHODS.find((x) => x.id === withdrawMethod) || WITHDRAW_METHODS[0],
     [withdrawMethod]
@@ -99,18 +86,11 @@ export default function CashierPage({ focusSection = null } = {}) {
     { id: 2, amount: 300, title: "Stage 2: Verification" },
     { id: 3, amount: 450, title: "Stage 3: NTT confirmation" },
   ];
-  const availableStageMethods = paymentMethods.length ? paymentMethods : WITHDRAW_METHODS;
-  const selectedStageMethod = useMemo(
-    () => availableStageMethods.find((x) => x.id === stageMethod) || availableStageMethods[0],
-    [availableStageMethods, stageMethod]
-  );
 
   const resetWithdrawalStages = () => {
     setWithdrawalFlowStage(0);
     setApprovedWithdrawalStages([]);
     setStagePendingPayment(null);
-    setStageOtp("");
-    setStageOtpRequired(false);
   };
 
 
@@ -119,14 +99,15 @@ export default function CashierPage({ focusSection = null } = {}) {
     const amount = Number(depAmt);
     if (!Number.isFinite(amount) || amount < Number(status?.min_deposit ?? 30)) return toast.error(`Minimum deposit is ${fmt(status?.min_deposit ?? 30)}`);
     if (!depositPhone.trim()) return toast.error("Enter the mobile money number that will approve this payment");
-    if (!selectedDeposit) return toast.error("No mobile money provider is currently available");
     setBusy(true);
     try {
-      const { data } = await api.post("/wallet/deposit", { amount, method: depositMethod, phone_number: depositPhone.trim() });
-      setPendingPayment({ reference: data.reference, message: data.message || "Approve the PayMultiGateway payment prompt on your phone." });
-      setOtpRequired(Boolean(data.requires_otp || data.next_action === "submit_otp"));
-      toast.success(data.requires_otp ? "Enter the SMS verification code" : "Payment request sent to your phone");
+      const { data } = await api.post("/wallet/deposit", { amount, phone_number: depositPhone.trim(), customer_name: user?.name || undefined });
+      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("Velora did not return a valid secure checkout URL.");
+      const pending = { reference: data.reference, message: data.message || "Continue to Velora checkout to enter your SMS OTP." };
+      localStorage.setItem("nexus_velora_pending", JSON.stringify(pending));
+      setPendingPayment(pending);
       await load();
+      window.location.assign(data.checkout_url);
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start payment");
     } finally { setBusy(false); }
@@ -139,10 +120,10 @@ export default function CashierPage({ focusSection = null } = {}) {
       const { data } = await api.get(`/wallet/deposit/verify/${encodeURIComponent(pendingPayment.reference)}`);
       if (data.status === "credited") {
         toast.success("Payment confirmed. Your wallet has been credited.");
-        setPendingPayment(null); setOtpRequired(false); setDepositOtp(""); setDepAmt(""); setDepositPhone("");
+        setPendingPayment(null); localStorage.removeItem("nexus_velora_pending"); setDepAmt(""); setDepositPhone("");
         await Promise.all([load(), reload()]);
       } else if (data.status === "failed") {
-        toast.error(data.message || "Payment failed"); setPendingPayment(null); await load();
+        toast.error(data.message || "Payment failed"); setPendingPayment(null); localStorage.removeItem("nexus_velora_pending"); await load();
       } else {
         toast.info(data.message || "Still waiting for your mobile money approval");
       }
@@ -150,20 +131,6 @@ export default function CashierPage({ focusSection = null } = {}) {
     finally { setBusy(false); }
   };
 
-  const submitDepositOtp = async () => {
-    if (!pendingPayment?.reference) return;
-    if (!depositOtp.trim()) return toast.error("Enter the verification code sent by SMS");
-    setBusy(true);
-    try {
-      const { data } = await api.post("/wallet/deposit/otp", { reference: pendingPayment.reference, otp: depositOtp.trim() });
-      setOtpRequired(false);
-      setDepositOtp("");
-      setPendingPayment((current) => current ? { ...current, message: data.message || "Code submitted. Approve the prompt if requested, then check payment." } : current);
-      toast.success("Verification code submitted");
-    } catch (e) {
-      toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not submit verification code");
-    } finally { setBusy(false); }
-  };
 
   const isStaff = ["super_admin", "admin", "sub_admin"].includes(String(user?.role || "").toLowerCase());
 
@@ -219,13 +186,6 @@ export default function CashierPage({ focusSection = null } = {}) {
     }
     setApprovedWithdrawalStages([]);
     setStagePendingPayment(null);
-    setStageOtp("");
-    setStageOtpRequired(false);
-    setStageMethod(
-      availableStageMethods.some((m) => m.id === withdrawMethod)
-        ? withdrawMethod
-        : (availableStageMethods[0]?.id || "mtn")
-    );
     setStagePhone(wdPhone.trim());
     setWithdrawalFlowStage(1);
   };
@@ -236,21 +196,21 @@ export default function CashierPage({ focusSection = null } = {}) {
       return toast.error(`Stage ${stage.id - 1} must be approved before continuing`);
     }
     if (!stagePhone.trim()) return toast.error("Enter the mobile money number that will approve this payment");
-    if (!selectedStageMethod) return toast.error("No mobile money provider is currently available");
     setBusy(true);
     try {
       const { data } = await api.post("/wallet/deposit", {
         amount: stage.amount,
-        method: selectedStageMethod.id,
         phone_number: stagePhone.trim(),
+        customer_name: user?.name || undefined,
       });
       setStagePendingPayment({
         stageId: stage.id,
         reference: data.reference,
-        message: data.message || "Approve the PayMultiGateway payment prompt on your phone.",
+        message: data.message || "Continue to Velora checkout to complete your payment.",
       });
-      setStageOtpRequired(Boolean(data.requires_otp || data.next_action === "submit_otp"));
-      toast.success(data.requires_otp ? "Enter the SMS verification code" : `Stage ${stage.id} payment request sent to your phone`);
+      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("Velora did not return a valid secure checkout URL.");
+      window.location.assign(data.checkout_url);
+      toast.success("Redirecting to Velora secure checkout...");
       await load();
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start stage payment");
@@ -259,29 +219,6 @@ export default function CashierPage({ focusSection = null } = {}) {
     }
   };
 
-  const submitStageOtp = async () => {
-    if (!stagePendingPayment?.reference) return;
-    if (!stageOtp.trim()) return toast.error("Enter the verification code sent by SMS");
-    setBusy(true);
-    try {
-      const { data } = await api.post("/wallet/deposit/otp", {
-        reference: stagePendingPayment.reference,
-        otp: stageOtp.trim(),
-      });
-      setStageOtpRequired(false);
-      setStageOtp("");
-      setStagePendingPayment((current) =>
-        current
-          ? { ...current, message: data.message || "Code submitted. Approve the prompt if requested, then check payment." }
-          : current
-      );
-      toast.success("Verification code submitted");
-    } catch (e) {
-      toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not submit verification code");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const checkStagePayment = async () => {
     if (!stagePendingPayment?.reference) return;
@@ -294,8 +231,6 @@ export default function CashierPage({ focusSection = null } = {}) {
         toast.success(`Stage ${currentStageId} payment approved.`);
         setApprovedWithdrawalStages((prev) => (prev.includes(currentStageId) ? prev : [...prev, currentStageId]));
         setStagePendingPayment(null);
-        setStageOtpRequired(false);
-        setStageOtp("");
         await Promise.all([load(), reload()]);
         if (currentStageId < withdrawalStages.length) {
           setWithdrawalFlowStage(currentStageId + 1);
@@ -303,8 +238,6 @@ export default function CashierPage({ focusSection = null } = {}) {
       } else if (normalizedStatus === "failed") {
         toast.error(data.message || `Stage ${currentStageId} payment failed`);
         setStagePendingPayment(null);
-        setStageOtpRequired(false);
-        setStageOtp("");
         await load();
       } else {
         toast.info(data.message || `Stage ${currentStageId} is still pending mobile money approval`);
@@ -418,20 +351,13 @@ export default function CashierPage({ focusSection = null } = {}) {
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="nx-card p-5 lg:col-span-2">
           <h2 className="font-black flex gap-2 items-center"><ArrowDownToLine className="text-[#00FF87]" /> Automatic Mobile Money Deposit</h2>
-          <p className="text-xs text-[#A29DBE] mt-1">Choose your network. A secure PayMultiGateway payment request will be sent to your phone for approval.</p>
-          <div className="grid grid-cols-3 gap-3 mt-4">
-            {paymentMethods.map((m) => <button type="button" key={m.id} onClick={() => setDepositMethod(m.id)} className={`rounded-2xl p-3 border text-center transition-all ${depositMethod === m.id ? "bg-[#00E5FF] text-black border-[#00E5FF]" : "bg-[#221c46] border-white/10 hover:border-[#00E5FF]/50"}`}>
-              <div className="h-14 rounded-xl bg-white flex items-center justify-center p-2">{DEPOSIT_IMAGES[m.id] ? <img src={DEPOSIT_IMAGES[m.id]} alt={m.label} className="max-h-11 max-w-full object-contain"/> : <span className="text-slate-800 font-black text-sm">G-MONEY</span>}</div>
-              <span className="block text-xs font-bold mt-2">{m.label}</span>
-            </button>)}
-          </div>
-          {!paymentMethods.length && <p className="mt-3 text-sm text-amber-300">Mobile money checkout is temporarily unavailable. Please contact support.</p>}
+          <p className="text-xs text-[#A29DBE] mt-1">Enter your details. You will receive an SMS verification code and continue on Velora secure checkout.</p>
           <label className="text-xs text-[#A29DBE] block mt-4">Deposit amount (GHS)</label>
           <input type="number" min={status?.min_deposit ?? 30} value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter amount" />
           {bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30) && <div className="mt-3 rounded-xl bg-[#00FF87]/10 border border-[#00FF87]/20 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><b>{fmt(depositAmount)}</b></div><div className="flex justify-between text-[#00FF87] mt-1"><span>First-deposit bonus (if eligible)</span><b>+{fmt(previewBonus)}</b></div></div>}
           <label className="text-xs text-[#A29DBE] block mt-3">Mobile money phone number</label>
           <input inputMode="tel" autoComplete="tel" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="0241234567" />
-          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{otpRequired && <div className="mt-3"><label className="text-xs text-[#A29DBE] block">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter OTP"/><button type="button" disabled={busy || !depositOtp.trim()} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">{busy ? "Submitting..." : "Submit verification code"}</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy || !selectedDeposit || !paymentMethods.length} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Starting secure payment..." : `Pay with ${selectedDeposit?.label || "Mobile Money"}`}</button>}
+          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p><button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Continue to Velora checkout"}</button>}
           <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Never share your MoMo PIN or OTP with anyone.</p>
         </div>
 
@@ -538,27 +464,7 @@ export default function CashierPage({ focusSection = null } = {}) {
                       </div>
                       <p className="mt-2 text-sm text-white/80">{stagePendingPayment.message}</p>
                       <p className="mt-2 break-all text-[11px] text-[#A29DBE]">Reference: {stagePendingPayment.reference}</p>
-                      {stageOtpRequired && (
-                        <div className="mt-3">
-                          <label className="block text-xs text-[#A29DBE]">SMS verification code</label>
-                          <input
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            value={stageOtp}
-                            onChange={(e) => setStageOtp(e.target.value)}
-                            className="mt-1 w-full rounded-xl border border-white/10 bg-[#221c46] px-3 py-3 text-base"
-                            placeholder="Enter OTP"
-                          />
-                          <button
-                            type="button"
-                            disabled={busy || !stageOtp.trim()}
-                            onClick={submitStageOtp}
-                            className="nx-btn-primary mt-2 w-full py-3"
-                          >
-                            {busy ? "Submitting..." : "Submit verification code"}
-                          </button>
-                        </div>
-                      )}
+                      
                       <button
                         type="button"
                         disabled={busy}
@@ -573,8 +479,6 @@ export default function CashierPage({ focusSection = null } = {}) {
                         disabled={busy}
                         onClick={() => {
                           setStagePendingPayment(null);
-                          setStageOtpRequired(false);
-                          setStageOtp("");
                         }}
                         className="mt-2 w-full py-2 text-xs text-[#A29DBE] hover:text-white"
                       >
@@ -583,23 +487,6 @@ export default function CashierPage({ focusSection = null } = {}) {
                     </div>
                   ) : (
                     <div>
-
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                        {availableStageMethods.map((m) => (
-                          <button
-                            type="button"
-                            key={m.id}
-                            onClick={() => setStageMethod(m.id)}
-                            className={`rounded-xl border px-3 py-2 text-left ${
-                              selectedStageMethod?.id === m.id
-                                ? "border-[#00E5FF] bg-[#00E5FF] text-black"
-                                : "border-white/10 bg-[#221c46]"
-                            }`}
-                          >
-                            <div className="text-xs font-bold">{m.label}</div>
-                          </button>
-                        ))}
-                      </div>
                       <label className="mt-3 block text-xs text-[#A29DBE]">Mobile money phone number</label>
                       <input
                         inputMode="tel"
@@ -611,14 +498,14 @@ export default function CashierPage({ focusSection = null } = {}) {
                       />
                       <button
                         type="button"
-                        disabled={busy || !selectedStageMethod}
+                        disabled={busy}
                         onClick={() => startStagePayment(stage)}
                         className="nx-btn-primary mt-4 flex w-full items-center justify-center gap-2 py-3"
                       >
                         <Smartphone size={17} />
                         {busy
-                          ? "Starting stage payment..."
-                          : `Pay ${fmt(stage.amount)} with ${selectedStageMethod?.label || "Mobile Money"}`}
+                          ? "Opening secure checkout..."
+                          : `Continue to Velora checkout (${fmt(stage.amount)})`}
                       </button>
                     </div>
                   )}
