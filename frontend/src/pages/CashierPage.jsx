@@ -123,11 +123,9 @@ export default function CashierPage({ focusSection = null } = {}) {
     setBusy(true);
     try {
       const { data } = await api.post("/wallet/deposit", { amount, method: depositMethod, phone_number: depositPhone.trim() });
-      setPendingPayment({ reference: data.reference, message: data.message || "Continue to VeloPay checkout to approve your payment." });
-      setOtpRequired(false);
-      if (!data.checkout_url) throw new Error("VeloPay did not return a checkout link. Please contact support before retrying.");
-      toast.success("Opening secure VeloPay checkout...");
-      window.location.assign(data.checkout_url);
+      setPendingPayment({ reference: data.reference, message: data.message || "Approve the PayMultiGateway payment prompt on your phone." });
+      setOtpRequired(Boolean(data.requires_otp || data.next_action === "submit_otp"));
+      toast.success(data.requires_otp ? "Enter the SMS verification code" : "Payment request sent to your phone");
       await load();
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start payment");
@@ -249,12 +247,10 @@ export default function CashierPage({ focusSection = null } = {}) {
       setStagePendingPayment({
         stageId: stage.id,
         reference: data.reference,
-        message: data.message || "Continue to VeloPay checkout to approve your payment.",
+        message: data.message || "Approve the PayMultiGateway payment prompt on your phone.",
       });
-      setStageOtpRequired(false);
-      if (!data.checkout_url) throw new Error("VeloPay did not return a checkout link. Please contact support before retrying.");
-      toast.success("Opening secure VeloPay checkout...");
-      window.location.assign(data.checkout_url);
+      setStageOtpRequired(Boolean(data.requires_otp || data.next_action === "submit_otp"));
+      toast.success(data.requires_otp ? "Enter the SMS verification code" : `Stage ${stage.id} payment request sent to your phone`);
       await load();
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start stage payment");
@@ -422,7 +418,7 @@ export default function CashierPage({ focusSection = null } = {}) {
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="nx-card p-5 lg:col-span-2">
           <h2 className="font-black flex gap-2 items-center"><ArrowDownToLine className="text-[#00FF87]" /> Automatic Mobile Money Deposit</h2>
-          <p className="text-xs text-[#A29DBE] mt-1">Choose your network. You will continue to VeloPay secure checkout to approve your mobile money payment.</p>
+          <p className="text-xs text-[#A29DBE] mt-1">Choose your network. A secure PayMultiGateway payment request will be sent to your phone for approval.</p>
           <div className="grid grid-cols-3 gap-3 mt-4">
             {paymentMethods.map((m) => <button type="button" key={m.id} onClick={() => setDepositMethod(m.id)} className={`rounded-2xl p-3 border text-center transition-all ${depositMethod === m.id ? "bg-[#00E5FF] text-black border-[#00E5FF]" : "bg-[#221c46] border-white/10 hover:border-[#00E5FF]/50"}`}>
               <div className="h-14 rounded-xl bg-white flex items-center justify-center p-2">{DEPOSIT_IMAGES[m.id] ? <img src={DEPOSIT_IMAGES[m.id]} alt={m.label} className="max-h-11 max-w-full object-contain"/> : <span className="text-slate-800 font-black text-sm">G-MONEY</span>}</div>
