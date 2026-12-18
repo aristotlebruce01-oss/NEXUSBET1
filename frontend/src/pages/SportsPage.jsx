@@ -48,10 +48,20 @@ const fixtureMarketOdds = (event, selection, market = "") => {
   }
   const sumFt = (pred) => ftGrid.reduce((acc, g) => (pred(g.h, g.a) ? acc + g.p : acc), 0);
 
-  if (/^\d-\d$/.test(selection)) {
-    const [h,a]=selection.split("-").map(Number);
-    const probability=poisson(h,homeLambda)*poisson(a,awayLambda);
-    return Math.min(250, Math.max(2.8, Number((margin/Math.max(probability,1e-12)).toFixed(2))));
+  if (/^[0-6]-[0-6]$/.test(selection)) {
+    const rows = [];
+    for (let h = 0; h <= 6; h++) for (let a = 0; a <= 6; a++) {
+      const probability = poisson(h, homeLambda) * poisson(a, awayLambda);
+      rows.push({ h, a, raw: margin / Math.max(probability, 1e-12) });
+    }
+    const capped = rows.filter(row => row.raw >= 250).sort((a, b) =>
+      b.raw - a.raw || a.h - b.h || a.a - b.a
+    );
+    const index = capped.findIndex(row => `${row.h}-${row.a}` === selection);
+    if (index >= 0) return Number((250 - index * 0.01).toFixed(2));
+    const [h, a] = selection.split("-").map(Number);
+    const probability = poisson(h, homeLambda) * poisson(a, awayLambda);
+    return Math.max(2.8, Number((margin / Math.max(probability, 1e-12)).toFixed(2)));
   }
   if (market === "draw_no_bet") {
     const pH = sumFt((h, a) => h > a);
