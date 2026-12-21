@@ -71,7 +71,7 @@ export default function CashierPage({ focusSection = null } = {}) {
   }, [load]);
 
   const bonusAvailable = Boolean(status?.first_deposit_bonus_available);
-  const bonusCap = Number(status?.first_deposit_bonus_cap || 100);
+  const bonusCap = Number(status?.first_deposit_bonus_cap || 50);
   const depositAmount = Number(depAmt || 0);
   const previewBonus = bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30)
     ? Math.min(depositAmount, bonusCap)
@@ -184,7 +184,10 @@ export default function CashierPage({ focusSection = null } = {}) {
       await submitWithdrawal();
       return;
     }
-    await submitWithdrawal();
+    setApprovedWithdrawalStages([]);
+    setStagePendingPayment(null);
+    setStagePhone(wdPhone.trim());
+    setWithdrawalFlowStage(1);
   };
 
   const startStagePayment = async (stage) => {
@@ -247,6 +250,9 @@ export default function CashierPage({ focusSection = null } = {}) {
   };
 
   const submitWithdrawal = async () => {
+    if (!isStaff && !withdrawalStages.every((s) => approvedWithdrawalStages.includes(s.id))) {
+      return toast.error("All 3 withdrawal stages must be approved first");
+    }
     const amount = Number(wdAmt);
     setBusy(true);
     try {
