@@ -275,7 +275,7 @@ function PaymentApprovalPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get("/admin/transactions?status=pending");
+      const { data } = await api.get("/admin/transactions?status=pending&transaction_type=deposit");
       setPayments(data || []);
     } catch (err) {
       toast.error(formatApiErrorDetail(err.response?.data?.detail));
@@ -296,7 +296,7 @@ function PaymentApprovalPanel() {
     setBusyId(id);
     try {
       await api.post(`/admin/transactions/${id}/review?action=${action}&reason=${encodeURIComponent(reason || "")}`);
-      toast.success(action === "approve" ? "Payment approved by Super Admin" : "Payment rejected");
+      toast.success(action === "approve" ? "Deposit manually approved" : "Payment rejected");
       await load();
     } catch (err) {
       toast.error(formatApiErrorDetail(err.response?.data?.detail));
@@ -312,10 +312,10 @@ function PaymentApprovalPanel() {
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="font-display font-bold text-lg flex items-center gap-2">
-            <Crown size={18} className="text-[#FFD700]" /> Super Admin Payment Approvals
+            <Crown size={18} className="text-[#FFD700]" /> Admin Deposit Approvals
           </h2>
           <p className="text-xs text-[#A29DBE] mt-1">
-            Pending payments awaiting Super Admin approval before the user can continue.
+            Pending deposits. Admins and Super Admins can manually approve in an emergency; gateway verification remains enabled.
           </p>
         </div>
         <button type="button" onClick={load} disabled={loading} aria-label="Refresh pending payments">
@@ -390,6 +390,16 @@ function TransactionReview() {
     } catch (err) { toast.error(formatApiErrorDetail(err.response?.data?.detail)); }
     finally { setBusyId(""); }
   };
+  const emergencyApprove = async (id) => {
+    if (!window.confirm("Emergency approve this withdrawal now? This bypasses the remaining internal stages. You must still transfer the funds and mark the request paid.")) return;
+    setBusyId(`${id}:emergency`);
+    try {
+      await api.post(`/admin/transactions/${id}/review?action=approve`);
+      toast.success("Withdrawal approved. Complete the transfer, then mark it paid.");
+      await load();
+    } catch (err) { toast.error(formatApiErrorDetail(err.response?.data?.detail)); }
+    finally { setBusyId(""); }
+  };
   const reject = async (id) => {
     const reason = window.prompt('Enter rejection reason:');
     if (!reason?.trim()) return;
@@ -412,7 +422,7 @@ function TransactionReview() {
   const methodLabel = (m) => ({ mtn: 'MTN MoMo', telecel: 'Telecel Cash', airteltigo: 'AirtelTigo Money' })[m] || m;
   return (
     <div className="nx-card p-5 lg:col-span-2">
-      <div className="flex items-center justify-between mb-4"><div><h2 className="font-display font-bold text-lg">Withdrawal Requests</h2><p className="text-xs text-[#A29DBE] mt-1">Approve each withdrawal stage in order. Stage 2 and Stage 3 unlock only after the previous approval. Complete settlement after Stage 3.</p></div><button onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button></div>
+      <div className="flex items-center justify-between mb-4"><div><h2 className="font-display font-bold text-lg">Withdrawal Requests</h2><p className="text-xs text-[#A29DBE] mt-1">Stage 2 (GHS 300) appears after Stage 1 approval; Stage 3 (GHS 450) appears after Stage 2 approval. Emergency approval bypasses the sequence when necessary.</p></div><button onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button></div>
       {transactions.length === 0 ? <p className="text-sm text-[#A29DBE]">No pending withdrawals.</p> : <div className="space-y-3 max-h-[38rem] overflow-y-auto">{transactions.map((tx) => {
         const stages = tx.withdrawal_stages || { '1': { status: 'pending' }, '2': { status: 'locked' }, '3': { status: 'locked' } };
         const nextStage = [1, 2, 3].find((n) => stages[String(n)]?.status === 'pending');
@@ -420,8 +430,8 @@ function TransactionReview() {
         const canReject = tx.status === 'pending' && !allApproved;
         return <div key={tx.id} className="bg-[#221c46] rounded-xl p-4">
           <div className="flex items-start justify-between gap-3"><div><p className="text-lg font-black">{money(tx.amount)}</p><p className="text-xs text-[#A29DBE]">{tx.user?.name || tx.user?.email || tx.user_id}</p><p className="text-[10px] text-[#6E688D] mt-1">{methodLabel(tx.method)} · {tx.destination || 'No destination'} · {tx.reference || 'no reference'}</p></div><span className="text-[10px] uppercase text-[#FFD700]">{tx.status}</span></div>
-          <div className="grid grid-cols-3 gap-2 mt-4">{[1, 2, 3].map((n) => { const stage = stages[String(n)] || { status: 'locked' }; const unlocked = stage.status !== 'locked'; return <div key={n} className={`rounded-lg border p-2 ${stage.status === 'approved' ? 'border-[#00FF87]/40 bg-[#00FF87]/10' : unlocked ? 'border-[#FFD700]/30 bg-[#FFD700]/5' : 'border-white/10 bg-black/10 opacity-60'}`}><div className="text-[10px] text-[#A29DBE]">Stage {n}</div><div className={`text-[10px] font-bold uppercase mt-1 ${stage.status === 'approved' ? 'text-[#00FF87]' : unlocked ? 'text-[#FFD700]' : 'text-[#6E688D]'}`}>{stage.status || 'locked'}</div>{stage.approved_at && <div className="text-[9px] text-[#A29DBE] mt-1">{new Date(stage.approved_at).toLocaleString()}</div>}</div>; })}</div>
-          <div className="flex flex-wrap gap-2 mt-4">{nextStage && tx.status === 'pending' && <button disabled={Boolean(busyId)} onClick={() => approveStage(tx.id, nextStage)} className="flex-1 rounded-lg bg-[#00FF87]/10 text-[#00FF87] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><Check size={13}/>{busyId === `${tx.id}:${nextStage}` ? 'Approving…' : `Approve Stage ${nextStage}`}</button>}{allApproved && tx.status === 'approved' && tx.payout_status === 'manual_settlement_required' && <button disabled={Boolean(busyId)} onClick={() => markPaid(tx.id)} className="flex-1 rounded-lg bg-[#00FF87]/10 text-[#00FF87] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><Check size={13}/>{busyId === tx.id ? 'Saving…' : 'Mark paid after transfer'}</button>}{canReject && <button disabled={Boolean(busyId)} onClick={() => reject(tx.id)} className="rounded-lg bg-[#FF3366]/10 text-[#FF3366] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><X size={13}/>Reject withdrawal</button>}{!nextStage && !allApproved && <span className="text-xs text-[#A29DBE]">No stage is currently available for approval.</span>}</div>
+          <div className="grid grid-cols-3 gap-2 mt-4">{[1, 2, 3].filter((n) => n === 1 || stages[String(n - 1)]?.status === 'approved').map((n) => { const stage = stages[String(n)] || { status: 'locked' }; const unlocked = stage.status !== 'locked'; return <div key={n} className={`rounded-lg border p-2 ${stage.status === 'approved' ? 'border-[#00FF87]/40 bg-[#00FF87]/10' : unlocked ? 'border-[#FFD700]/30 bg-[#FFD700]/5' : 'border-white/10 bg-black/10 opacity-60'}`}><div className="text-[10px] text-[#A29DBE]">Stage {n}</div><div className="text-[10px] font-bold text-white mt-1">{money(({1:300,2:300,3:450})[n])}</div><div className={`text-[10px] font-bold uppercase mt-1 ${stage.status === 'approved' ? 'text-[#00FF87]' : unlocked ? 'text-[#FFD700]' : 'text-[#6E688D]'}`}>{stage.status || 'locked'}</div>{stage.approved_at && <div className="text-[9px] text-[#A29DBE] mt-1">{new Date(stage.approved_at).toLocaleString()}</div>}</div>; })}</div>
+          <div className="flex flex-wrap gap-2 mt-4">{nextStage && tx.status === 'pending' && <button disabled={Boolean(busyId)} onClick={() => approveStage(tx.id, nextStage)} className="flex-1 rounded-lg bg-[#00FF87]/10 text-[#00FF87] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><Check size={13}/>{busyId === `${tx.id}:${nextStage}` ? 'Approving…' : `Approve Stage ${nextStage}`}</button>}{allApproved && tx.status === 'approved' && tx.payout_status === 'manual_settlement_required' && <button disabled={Boolean(busyId)} onClick={() => markPaid(tx.id)} className="flex-1 rounded-lg bg-[#00FF87]/10 text-[#00FF87] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><Check size={13}/>{busyId === tx.id ? 'Saving…' : 'Mark paid after transfer'}</button>}{tx.status === 'pending' && <button disabled={Boolean(busyId)} onClick={() => emergencyApprove(tx.id)} className="flex-1 rounded-lg bg-[#FFD700]/10 text-[#FFD700] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><Check size={13}/>{busyId === `${tx.id}:emergency` ? 'Approving…' : 'Emergency approve all stages'}</button>}{canReject && <button disabled={Boolean(busyId)} onClick={() => reject(tx.id)} className="rounded-lg bg-[#FF3366]/10 text-[#FF3366] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1"><X size={13}/>Reject withdrawal</button>}{!nextStage && !allApproved && <span className="text-xs text-[#A29DBE]">No stage is currently available for approval.</span>}</div>
         </div>;
       })}</div>}
     </div>
@@ -465,7 +475,7 @@ export default function AdminPage(){
       </details>
       <PayoutAccountsPanel canEdit={isAdmin}/>
       {isSuper&&<DepositCleanupPanel/>}
-      {isSuper&&<PaymentApprovalPanel/>}
+      {isAdmin&&<PaymentApprovalPanel/>}
       {(isAdmin||user?.permissions?.includes('transactions.review'))&&<TransactionReview/>}
       {(isAdmin||user?.permissions?.includes('reports.view'))&&<ReportsPanel/>}
       {(isAdmin||user?.permissions?.includes('users.view'))&&<details className="nx-card p-4 lg:col-span-2" open={false}>

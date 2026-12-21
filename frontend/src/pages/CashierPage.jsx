@@ -16,6 +16,49 @@ const WITHDRAW_METHODS = [
   { id: "airteltigo", label: "AirtelTigo Money", image: "/payment-methods/airteltigo-money.png" },
 ];
 
+function WithdrawalStageProgress({ transactions }) {
+  const latest = (transactions || []).find((txn) =>
+    txn.type === "withdrawal" && txn.withdrawal_stages && typeof txn.withdrawal_stages === "object"
+  );
+  if (!latest) return null;
+
+  const stages = latest.withdrawal_stages;
+  const stage1Approved = String(stages?.["1"]?.status || "").toLowerCase() === "approved";
+  const stage2Approved = String(stages?.["2"]?.status || "").toLowerCase() === "approved";
+  const stage3Approved = String(stages?.["3"]?.status || "").toLowerCase() === "approved";
+  const statusLabel = (stage) => {
+    const value = String(stages?.[String(stage)]?.status || "pending").toLowerCase();
+    if (value === "approved") return "Approved";
+    if (value === "rejected") return "Rejected";
+    return "Awaiting admin approval";
+  };
+  const stageCard = (number, amount) => (
+    <div key={number} className="rounded-xl border border-white/10 bg-[#221c46]/70 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm font-bold text-white">Stage {number} · {fmt(amount)}</span>
+        <span className={`text-xs font-bold ${String(stages?.[String(number)]?.status || "").toLowerCase() === "approved" ? "text-[#00FF87]" : "text-[#FFD700]"}`}>
+          {statusLabel(number)}
+        </span>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#00E5FF]/20 bg-[#17142d] p-4" aria-live="polite">
+      <div className="mb-1 text-sm font-black text-white">Withdrawal review progress</div>
+      <p className="mb-3 text-xs text-[#A29DBE]">These are internal admin approvals. You do not need to make separate stage payments.</p>
+      <div className="space-y-2">
+        {stageCard(1, 300)}
+        {stage1Approved && stageCard(2, 300)}
+        {stage2Approved && stageCard(3, 450)}
+      </div>
+      {stage3Approved && (
+        <p className="mt-3 text-xs font-semibold text-[#00FF87]">All review stages are approved. Your withdrawal is awaiting payout processing.</p>
+      )}
+    </section>
+  );
+}
+
 export default function CashierPage({ focusSection = null } = {}) {
   const { user, setBalance, reload } = useAuth();
   const [status, setStatus] = useState(null);
@@ -36,10 +79,6 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [withdrawNotice, setWithdrawNotice] = useState(null);
   const withdrawalAudioRef = useRef(null);
   const [withdrawOpen, setWithdrawOpen] = useState(focusSection === "withdraw");
-  const [withdrawalFlowStage, setWithdrawalFlowStage] = useState(0);
-  const [approvedWithdrawalStages, setApprovedWithdrawalStages] = useState([]);
-  const [stagePhone, setStagePhone] = useState("");
-  const [stagePendingPayment, setStagePendingPayment] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,7 +110,7 @@ export default function CashierPage({ focusSection = null } = {}) {
   }, [load]);
 
   const bonusAvailable = Boolean(status?.first_deposit_bonus_available);
-  const bonusCap = Number(status?.first_deposit_bonus_cap || 50);
+  const bonusCap = Number(status?.first_deposit_bonus_cap || 100);
   const depositAmount = Number(depAmt || 0);
   const previewBonus = bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30)
     ? Math.min(depositAmount, bonusCap)
@@ -80,19 +119,6 @@ export default function CashierPage({ focusSection = null } = {}) {
     () => WITHDRAW_METHODS.find((x) => x.id === withdrawMethod) || WITHDRAW_METHODS[0],
     [withdrawMethod]
   );
-
-  const withdrawalStages = [
-    { id: 1, amount: 300, title: "Stage 1: Deposit requirement" },
-    { id: 2, amount: 300, title: "Stage 2: Verification" },
-    { id: 3, amount: 450, title: "Stage 3: NTT confirmation" },
-  ];
-
-  const resetWithdrawalStages = () => {
-    setWithdrawalFlowStage(0);
-    setApprovedWithdrawalStages([]);
-    setStagePendingPayment(null);
-  };
-
 
 
   const deposit = async () => {
@@ -184,75 +210,10 @@ export default function CashierPage({ focusSection = null } = {}) {
       await submitWithdrawal();
       return;
     }
-    setApprovedWithdrawalStages([]);
-    setStagePendingPayment(null);
-    setStagePhone(wdPhone.trim());
-    setWithdrawalFlowStage(1);
-  };
-
-  const startStagePayment = async (stage) => {
-    if (!stage) return;
-    if (stage.id > 1 && !approvedWithdrawalStages.includes(stage.id - 1)) {
-      return toast.error(`Stage ${stage.id - 1} must be approved before continuing`);
-    }
-    if (!stagePhone.trim()) return toast.error("Enter the mobile money number that will approve this payment");
-    setBusy(true);
-    try {
-      const { data } = await api.post("/wallet/deposit", {
-        amount: stage.amount,
-        phone_number: stagePhone.trim(),
-        customer_name: user?.name || undefined,
-      });
-      setStagePendingPayment({
-        stageId: stage.id,
-        reference: data.reference,
-        message: data.message || "Continue to Velora checkout to complete your payment.",
-      });
-      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("Velora did not return a valid secure checkout URL.");
-      window.location.assign(data.checkout_url);
-      toast.success("Redirecting to Velora secure checkout...");
-      await load();
-    } catch (e) {
-      toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start stage payment");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-
-  const checkStagePayment = async () => {
-    if (!stagePendingPayment?.reference) return;
-    const currentStageId = stagePendingPayment.stageId;
-    setBusy(true);
-    try {
-      const { data } = await api.get(`/wallet/deposit/verify/${encodeURIComponent(stagePendingPayment.reference)}`);
-      const normalizedStatus = String(data.status || "").toLowerCase();
-      if (["credited", "approved", "paid", "success", "completed"].includes(normalizedStatus)) {
-        toast.success(`Stage ${currentStageId} payment approved.`);
-        setApprovedWithdrawalStages((prev) => (prev.includes(currentStageId) ? prev : [...prev, currentStageId]));
-        setStagePendingPayment(null);
-        await Promise.all([load(), reload()]);
-        if (currentStageId < withdrawalStages.length) {
-          setWithdrawalFlowStage(currentStageId + 1);
-        }
-      } else if (normalizedStatus === "failed") {
-        toast.error(data.message || `Stage ${currentStageId} payment failed`);
-        setStagePendingPayment(null);
-        await load();
-      } else {
-        toast.info(data.message || `Stage ${currentStageId} is still pending mobile money approval`);
-      }
-    } catch (e) {
-      toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not verify stage payment");
-    } finally {
-      setBusy(false);
-    }
+    await submitWithdrawal();
   };
 
   const submitWithdrawal = async () => {
-    if (!isStaff && !withdrawalStages.every((s) => approvedWithdrawalStages.includes(s.id))) {
-      return toast.error("All 3 withdrawal stages must be approved first");
-    }
     const amount = Number(wdAmt);
     setBusy(true);
     try {
@@ -280,7 +241,7 @@ export default function CashierPage({ focusSection = null } = {}) {
         });
       }
       toast.success(confirmedPaid ? "Withdrawal paid" : "Withdrawal request submitted");
-      setWdAmt(""); setWdPhone(""); setDestination(""); resetWithdrawalStages();
+      setWdAmt(""); setWdPhone(""); setDestination("");
       await Promise.all([load(), reload()]);
     } catch (e) {
       const detail = formatApiErrorDetail(e?.response?.data?.detail) || "Withdrawal failed";
@@ -377,151 +338,13 @@ export default function CashierPage({ focusSection = null } = {}) {
           <>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 className="font-black flex gap-2 items-center"><ArrowUpFromLine className="text-[#00E5FF" /> Withdraw</h2><button type="button" onClick={() => setWithdrawOpen(false)} className="text-xs text-[#A29DBE] hover:text-white">Hide</button></div>
             <p className="text-xs text-[#A29DBE] mb-4">Minimum withdrawal: <strong className="text-white">{fmt(status?.min_withdrawal ?? 1000)}</strong></p>
-            {withdrawalFlowStage > 0 && (() => {
-              const stage = withdrawalStages[withdrawalFlowStage - 1];
-              const isLastStage = withdrawalFlowStage === withdrawalStages.length;
-              const isStageApproved = approvedWithdrawalStages.includes(stage.id);
-              const isStagePending = stagePendingPayment?.stageId === stage.id;
-              return (
-                <div className="mb-4 rounded-2xl border border-[#00E5FF]/25 bg-[#17142d] p-4" aria-live="polite">
-                  <div className="mb-4 grid grid-cols-3 gap-2">
-                    {withdrawalStages.filter((s) => s.id <= Math.max(1, ...approvedWithdrawalStages, 0) + 1).map((s) => {
-                      const approved = approvedWithdrawalStages.includes(s.id);
-                      const pending = stagePendingPayment?.stageId === s.id;
-                      const active = withdrawalFlowStage === s.id;
-                      return (
-                        <div
-                          key={s.id}
-                          className={`rounded-xl border px-3 py-2 text-left ${
-                            approved
-                              ? "border-[#00FF87]/40 bg-[#00FF87]/10"
-                              : pending
-                              ? "border-[#FFD700]/40 bg-[#FFD700]/10"
-                              : active
-                              ? "border-[#00E5FF]/50 bg-[#00E5FF]/10"
-                              : "border-white/10 bg-[#221c46]/60 opacity-60"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase tracking-wider">
-                            <span className={approved ? "text-[#00FF87]" : pending ? "text-[#FFD700]" : active ? "text-[#00E5FF]" : "text-[#A29DBE]"}>
-                              Stage {s.id}
-                            </span>
-                            <span className={approved ? "text-[#00FF87]" : pending ? "text-[#FFD700]" : active ? "text-[#00E5FF]" : "text-[#6E688D]"}>
-                              {approved ? "Approved" : pending ? "Pending" : active ? "Active" : "Locked"}
-                            </span>
-                          </div>
-                          <div className="mt-1 text-xs font-black text-white">{fmt(s.amount)}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mb-4 flex items-center justify-between gap-3">
-                    <div>
-                      
-                      <h3 className="text-base font-black text-white">{stage.title}</h3>
-                    </div>
-                    
-                  </div>
-
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#00E5FF]/30 bg-[#221c46] px-4 py-3">
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#A29DBE]">Amount to be paid</div>
-                      <div className="mt-0.5 text-3xl font-black text-[#00E5FF]">{fmt(stage.amount)}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-[11px] text-[#A29DBE]">Withdrawal request</div>
-                      <div className="text-sm font-bold text-white">{fmt(wdAmt)}</div>
-                    </div>
-                  </div>
-
-                  {isStageApproved ? (
-                    <div className="rounded-xl border border-[#00FF87]/30 bg-[#00FF87]/10 p-4">
-                      <div className="font-bold text-[#00FF87]">Stage {stage.id} approved</div>
-                      <p className="mt-1 text-xs text-white/80">
-                        {isLastStage
-                          ? "All 3 stages have been approved. You can now submit your withdrawal."
-                          : `Payment for Stage ${stage.id} is confirmed. Continue to Stage ${stage.id + 1}.`}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => (isLastStage ? submitWithdrawal() : setWithdrawalFlowStage(stage.id + 1))}
-                        className="nx-btn-primary mt-3 w-full py-3"
-                      >
-                        {isLastStage
-                          ? busy
-                            ? "Submitting withdrawal…"
-                            : "Continue to payout processing"
-                          : `Continue to Stage ${stage.id + 1}`}
-                      </button>
-                    </div>
-                  ) : isStagePending ? (
-                    <div className="rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#FFD700]">Stage {stage.id} payment awaiting approval</span>
-                        <span className="rounded-full bg-[#FFD700]/20 px-2.5 py-0.5 text-[10px] font-black uppercase text-[#FFD700]">Pending</span>
-                      </div>
-                      <p className="mt-2 text-sm text-white/80">{stagePendingPayment.message}</p>
-                      <p className="mt-2 break-all text-[11px] text-[#A29DBE]">Reference: {stagePendingPayment.reference}</p>
-                      
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={checkStagePayment}
-                        className="nx-btn-primary mt-3 flex w-full items-center justify-center gap-2 py-3"
-                      >
-                        <RefreshCw size={16} />
-                        {busy ? "Checking..." : "I've approved — Check payment"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setStagePendingPayment(null);
-                        }}
-                        className="mt-2 w-full py-2 text-xs text-[#A29DBE] hover:text-white"
-                      >
-                        Cancel pending payment
-                      </button>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="mt-3 block text-xs text-[#A29DBE]">Mobile money phone number</label>
-                      <input
-                        inputMode="tel"
-                        autoComplete="tel"
-                        value={stagePhone}
-                        onChange={(e) => setStagePhone(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-white/10 bg-[#221c46] px-3 py-3 text-base"
-                        placeholder="0241234567"
-                      />
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => startStagePayment(stage)}
-                        className="nx-btn-primary mt-4 flex w-full items-center justify-center gap-2 py-3"
-                      >
-                        <Smartphone size={17} />
-                        {busy
-                          ? "Opening secure checkout..."
-                          : `Continue to Velora checkout (${fmt(stage.amount)})`}
-                      </button>
-                    </div>
-                  )}
-
-                  <button type="button" onClick={resetWithdrawalStages} className="mt-3 w-full py-2 text-xs text-[#A29DBE] hover:text-white">
-                    Cancel stages
-                  </button>
-                </div>
-              );
-            })()}
-            {withdrawalFlowStage === 0 && <>
+            <>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3">{WITHDRAW_METHODS.map((m) => <button type="button" key={m.id} onClick={() => setWithdrawMethod(m.id)} className={`rounded-xl px-3 py-2 border text-left ${withdrawMethod === m.id ? "bg-[#00E5FF] text-black border-[#00E5FF]" : "bg-[#221c46] border-white/10"}`}><div className="text-xs font-bold">{m.label}</div></button>)}</div>
               {withdrawRequirementError && <div role="alert" className="mt-3 rounded-xl border border-[#FF3366]/40 bg-[#FF3366]/10 px-3 py-2.5 text-sm font-black uppercase text-[#FF3366]">{withdrawRequirementError}</div>}
               <div className="grid md:grid-cols-3 gap-3 mt-3"><div><label className="text-xs text-[#A29DBE]">Amount (GHS)</label><input type="number" min={status?.min_withdrawal ?? 1000} value={wdAmt} onChange={(e) => { setWdAmt(e.target.value); setWithdrawRequirementError(""); }} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3" placeholder="Enter withdrawal amount" /></div><div><label className="text-xs text-[#A29DBE]">Phone number</label><input value={wdPhone} onChange={(e) => { setWdPhone(e.target.value); setWithdrawRequirementError(""); }} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3" placeholder="0240000000" /></div><div><label className="text-xs text-[#A29DBE]">Destination / account</label><input value={destination} onChange={(e) => { setDestination(e.target.value); setWithdrawRequirementError(""); }} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3" placeholder="Mobile money number" /></div></div>
               <button disabled={busy} onClick={withdraw} className="nx-btn-primary w-full mt-4 py-3">Withdraw</button>
-            </>}
+            </>
+            <WithdrawalStageProgress transactions={txns} />
           </>
         )}
       </div>
