@@ -24,8 +24,14 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [depAmt, setDepAmt] = useState("");
   const [depositPhone, setDepositPhone] = useState("");
   const [pendingPayment, setPendingPayment] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("nexus_velora_pending") || "null"); }
-    catch { return null; }
+    try {
+      const saved = JSON.parse(localStorage.getItem("nexus_opustack_pending") || "null");
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("payment") === "opustack" && params.get("reference") && !localStorage.getItem("nexus_opustack_stage")) {
+        return { reference: params.get("reference"), message: "Check your payment status to confirm the deposit." };
+      }
+      return saved;
+    } catch { return null; }
   });
   const [wdAmt, setWdAmt] = useState("");
   const [wdPhone, setWdPhone] = useState("");
@@ -36,10 +42,16 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [withdrawNotice, setWithdrawNotice] = useState(null);
   const withdrawalAudioRef = useRef(null);
   const [withdrawOpen, setWithdrawOpen] = useState(focusSection === "withdraw");
-  const [withdrawalFlowStage, setWithdrawalFlowStage] = useState(0);
-  const [approvedWithdrawalStages, setApprovedWithdrawalStages] = useState([]);
+  const [withdrawalFlowStage, setWithdrawalFlowStage] = useState(() => {
+    try { return Number(JSON.parse(localStorage.getItem("nexus_opustack_stage") || "null")?.stageId || 0); } catch { return 0; }
+  });
+  const [approvedWithdrawalStages, setApprovedWithdrawalStages] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("nexus_opustack_stage") || "null")?.approved || []; } catch { return []; }
+  });
   const [stagePhone, setStagePhone] = useState("");
-  const [stagePendingPayment, setStagePendingPayment] = useState(null);
+  const [stagePendingPayment, setStagePendingPayment] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("nexus_opustack_stage") || "null"); } catch { return null; }
+  });
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +103,7 @@ export default function CashierPage({ focusSection = null } = {}) {
     setWithdrawalFlowStage(0);
     setApprovedWithdrawalStages([]);
     setStagePendingPayment(null);
+    localStorage.removeItem("nexus_opustack_stage");
   };
 
 
@@ -102,9 +115,9 @@ export default function CashierPage({ focusSection = null } = {}) {
     setBusy(true);
     try {
       const { data } = await api.post("/wallet/deposit", { amount, phone_number: depositPhone.trim(), customer_name: user?.name || undefined });
-      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("Velora did not return a valid secure checkout URL.");
-      const pending = { reference: data.reference, message: data.message || "Continue to Velora checkout to enter your SMS OTP." };
-      localStorage.setItem("nexus_velora_pending", JSON.stringify(pending));
+      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("OpusTack did not return a valid secure checkout URL.");
+      const pending = { reference: data.reference, message: data.message || "Complete payment on OpusTack checkout, then check payment." };
+      localStorage.setItem("nexus_opustack_pending", JSON.stringify(pending));
       setPendingPayment(pending);
       await load();
       window.location.assign(data.checkout_url);
@@ -120,10 +133,12 @@ export default function CashierPage({ focusSection = null } = {}) {
       const { data } = await api.get(`/wallet/deposit/verify/${encodeURIComponent(pendingPayment.reference)}`);
       if (data.status === "credited") {
         toast.success("Payment confirmed. Your wallet has been credited.");
-        setPendingPayment(null); localStorage.removeItem("nexus_velora_pending"); setDepAmt(""); setDepositPhone("");
+        setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending"); setDepAmt(""); setDepositPhone("");
         await Promise.all([load(), reload()]);
+      } else if (data.status === "test_success") {
+        toast.info(data.message); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending");
       } else if (data.status === "failed") {
-        toast.error(data.message || "Payment failed"); setPendingPayment(null); localStorage.removeItem("nexus_velora_pending"); await load();
+        toast.error(data.message || "Payment failed"); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending"); await load();
       } else {
         toast.info(data.message || "Still waiting for your mobile money approval");
       }
@@ -203,14 +218,13 @@ export default function CashierPage({ focusSection = null } = {}) {
         phone_number: stagePhone.trim(),
         customer_name: user?.name || undefined,
       });
-      setStagePendingPayment({
-        stageId: stage.id,
-        reference: data.reference,
-        message: data.message || "Continue to Velora checkout to complete your payment.",
-      });
-      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("Velora did not return a valid secure checkout URL.");
+      const pending = { stageId: stage.id, reference: data.reference, approved: approvedWithdrawalStages,
+        message: data.message || "Continue to OpusTack checkout to complete your payment." };
+      localStorage.setItem("nexus_opustack_stage", JSON.stringify(pending));
+      setStagePendingPayment(pending);
+      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("OpusTack did not return a valid secure checkout URL.");
       window.location.assign(data.checkout_url);
-      toast.success("Redirecting to Velora secure checkout...");
+      toast.success("Redirecting to OpusTack secure checkout...");
       await load();
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start stage payment");
@@ -231,6 +245,7 @@ export default function CashierPage({ focusSection = null } = {}) {
         toast.success(`Stage ${currentStageId} payment approved.`);
         setApprovedWithdrawalStages((prev) => (prev.includes(currentStageId) ? prev : [...prev, currentStageId]));
         setStagePendingPayment(null);
+        localStorage.removeItem("nexus_opustack_stage");
         await Promise.all([load(), reload()]);
         if (currentStageId < withdrawalStages.length) {
           setWithdrawalFlowStage(currentStageId + 1);
@@ -238,6 +253,7 @@ export default function CashierPage({ focusSection = null } = {}) {
       } else if (normalizedStatus === "failed") {
         toast.error(data.message || `Stage ${currentStageId} payment failed`);
         setStagePendingPayment(null);
+        localStorage.removeItem("nexus_opustack_stage");
         await load();
       } else {
         toast.info(data.message || `Stage ${currentStageId} is still pending mobile money approval`);
@@ -351,13 +367,13 @@ export default function CashierPage({ focusSection = null } = {}) {
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="nx-card p-5 lg:col-span-2">
           <h2 className="font-black flex gap-2 items-center"><ArrowDownToLine className="text-[#00FF87]" /> Automatic Mobile Money Deposit</h2>
-          <p className="text-xs text-[#A29DBE] mt-1">Enter your details. You will receive an SMS verification code and continue on Velora secure checkout.</p>
+          <p className="text-xs text-[#A29DBE] mt-1">Enter your details. Continue to OpusTack secure checkout to choose mobile money or card and approve payment.</p>
           <label className="text-xs text-[#A29DBE] block mt-4">Deposit amount (GHS)</label>
           <input type="number" min={status?.min_deposit ?? 30} value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter amount" />
           {bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30) && <div className="mt-3 rounded-xl bg-[#00FF87]/10 border border-[#00FF87]/20 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><b>{fmt(depositAmount)}</b></div><div className="flex justify-between text-[#00FF87] mt-1"><span>First-deposit bonus (if eligible)</span><b>+{fmt(previewBonus)}</b></div></div>}
           <label className="text-xs text-[#A29DBE] block mt-3">Mobile money phone number</label>
           <input inputMode="tel" autoComplete="tel" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="0241234567" />
-          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p><button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Continue to Velora checkout"}</button>}
+          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p><button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Continue to OpusTack checkout"}</button>}
           <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Never share your MoMo PIN or OTP with anyone.</p>
         </div>
 
@@ -479,6 +495,7 @@ export default function CashierPage({ focusSection = null } = {}) {
                         disabled={busy}
                         onClick={() => {
                           setStagePendingPayment(null);
+                          localStorage.removeItem("nexus_opustack_stage");
                         }}
                         className="mt-2 w-full py-2 text-xs text-[#A29DBE] hover:text-white"
                       >
@@ -505,7 +522,7 @@ export default function CashierPage({ focusSection = null } = {}) {
                         <Smartphone size={17} />
                         {busy
                           ? "Opening secure checkout..."
-                          : `Continue to Velora checkout (${fmt(stage.amount)})`}
+                          : `Continue to OpusTack checkout (${fmt(stage.amount)})`}
                       </button>
                     </div>
                   )}
