@@ -23,6 +23,8 @@ export default function CashierPage({ focusSection = null } = {}) {
   const [withdrawMethod, setWithdrawMethod] = useState("mtn");
   const [depAmt, setDepAmt] = useState("");
   const [depositPhone, setDepositPhone] = useState("");
+  const [depositMethod, setDepositMethod] = useState("");
+  const [depositOtp, setDepositOtp] = useState("");
   const [pendingPayment, setPendingPayment] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("nexus_opustack_pending") || "null");
@@ -111,19 +113,38 @@ export default function CashierPage({ focusSection = null } = {}) {
   const deposit = async () => {
     const amount = Number(depAmt);
     if (!Number.isFinite(amount) || amount < Number(status?.min_deposit ?? 30)) return toast.error(`Minimum deposit is ${fmt(status?.min_deposit ?? 30)}`);
+    if (!depositMethod) return toast.error("Select a mobile money network first");
     if (!depositPhone.trim()) return toast.error("Enter the mobile money number that will approve this payment");
     setBusy(true);
     try {
-      const { data } = await api.post("/wallet/deposit", { amount, phone_number: depositPhone.trim(), customer_name: user?.name || undefined });
-      if (!data.checkout_url || !data.checkout_url.startsWith("https://")) throw new Error("OpusTack did not return a valid secure checkout URL.");
-      const pending = { reference: data.reference, message: data.message || "Complete payment on OpusTack checkout, then check payment." };
+      const { data } = await api.post("/wallet/deposit", { amount, method: depositMethod, phone_number: depositPhone.trim(), customer_name: user?.name || undefined });
+      if (!data.reference) throw new Error("Missing payment reference");
+      const pending = { reference: data.reference, next_action: data.next_action, message: data.message || "Complete payment on OpusTack checkout, then check payment." };
       localStorage.setItem("nexus_opustack_pending", JSON.stringify(pending));
       setPendingPayment(pending);
       await load();
-      window.location.assign(data.checkout_url);
+      if (data.checkout_url?.startsWith("https://")) window.location.assign(data.checkout_url);
     } catch (e) {
       toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not start payment");
     } finally { setBusy(false); }
+  };
+
+  const submitDepositOtp = async () => {
+    if (!pendingPayment?.reference || !/^\d{4,12}$/.test(depositOtp)) return toast.error("Enter the SMS verification code");
+    setBusy(true);
+    try {
+      const { data } = await api.post("/wallet/deposit/submit-otp", { reference: pendingPayment.reference, otp: depositOtp });
+      setDepositOtp("");
+      if (data.status === "credited" || data.status === "test_success" || data.status === "failed") {
+        toast.info(data.message); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending");
+        await Promise.all([load(), reload()]);
+      } else {
+        const pending = { ...pendingPayment, next_action: "approve_prompt", message: data.message };
+        setPendingPayment(pending); localStorage.setItem("nexus_opustack_pending", JSON.stringify(pending));
+        toast.info(data.message || "Payment is pending");
+      }
+    } catch (e) { toast.error(formatApiErrorDetail(e?.response?.data?.detail) || "Could not verify code"); }
+    finally { setBusy(false); }
   };
 
   const checkPayment = async () => {
@@ -367,14 +388,28 @@ export default function CashierPage({ focusSection = null } = {}) {
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="nx-card p-5 lg:col-span-2">
           <h2 className="font-black flex gap-2 items-center"><ArrowDownToLine className="text-[#00FF87]" /> Automatic Mobile Money Deposit</h2>
-          <p className="text-xs text-[#A29DBE] mt-1">Enter your details. Continue to OpusTack secure checkout to choose mobile money or card and approve payment.</p>
+          <p className="text-xs text-[#A29DBE] mt-1">Choose your mobile money network, enter your number and amount, then approve the prompt on your phone.</p>
+          <fieldset className="mt-4">
+            <legend className="text-xs text-[#A29DBE] mb-2">Select mobile money network</legend>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {WITHDRAW_METHODS.map((method) => (
+                <button key={method.id} type="button" disabled={busy || !!pendingPayment} aria-pressed={depositMethod === method.id}
+                  onClick={() => setDepositMethod(method.id)}
+                  className={`rounded-xl border p-3 flex items-center gap-3 text-left transition-colors ${depositMethod === method.id ? "border-[#00FF87] bg-[#00FF87]/10" : "border-white/15 bg-[#221c46] hover:border-white/40"}`}>
+                  <img src={method.image} alt="" className="h-10 w-12 rounded-md object-contain bg-white" />
+                  <span className="text-xs font-black text-white">{method.id === "mtn" ? "MTN MOMO" : method.id === "telecel" ? "TELECEL CASH" : "AIRTELTIGO MONEY"}</span>
+                  {depositMethod === method.id && <CheckCircle2 size={16} className="text-[#00FF87] shrink-0" />}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <label className="text-xs text-[#A29DBE] block mt-4">Deposit amount (GHS)</label>
           <input type="number" min={status?.min_deposit ?? 30} value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="Enter amount" />
           {bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30) && <div className="mt-3 rounded-xl bg-[#00FF87]/10 border border-[#00FF87]/20 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><b>{fmt(depositAmount)}</b></div><div className="flex justify-between text-[#00FF87] mt-1"><span>First-deposit bonus (if eligible)</span><b>+{fmt(previewBonus)}</b></div></div>}
           <label className="text-xs text-[#A29DBE] block mt-3">Mobile money phone number</label>
           <input inputMode="tel" autoComplete="tel" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="0241234567" />
-          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p><button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Continue to OpusTack checkout"}</button>}
-          <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Never share your MoMo PIN or OTP with anyone.</p>
+          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{pendingPayment.next_action === "submit_otp" && <div className="mt-3"><label className="text-xs text-white">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 12))} className="w-full mt-1 rounded-xl bg-[#221c46] p-3" /><button type="button" disabled={busy} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">Submit code</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Send mobile money prompt"}</button>}
+          <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Enter your MoMo PIN only on your phone. If requested, enter the SMS verification code only in the payment form.</p>
         </div>
 
         <div className="nx-card p-5">
