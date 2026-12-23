@@ -86,7 +86,7 @@ function Landing({ onSignup, onLogin }) {
 
 function Shell() {
   const { user, ready, setUser, logout } = useAuth();
-  const [tab, setTab] = useState("sports");
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("payment") === "opustack" ? "cashier" : "sports");
   const [section, setSection] = useState("home");
   const [teamSearch, setTeamSearch] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
