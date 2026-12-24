@@ -261,8 +261,8 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     // Fetch each feed independently: one broken endpoint must not hide the other.
     // Virtual Football has its own endpoint and must not be counted twice.
     const [eventsResult, virtualResult] = await Promise.allSettled([
-      api.get("/events?status=all&limit=120"),
-      api.get("/virtual-football/matches?limit=120")
+      api.get("/events?status=all&limit=1000"),
+      api.get("/virtual-football/matches?limit=1000")
     ]);
     const eventsOk = eventsResult.status === "fulfilled" && Array.isArray(eventsResult.value.data);
     const virtualOk = virtualResult.status === "fulfilled" && Array.isArray(virtualResult.value.data);
