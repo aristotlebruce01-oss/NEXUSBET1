@@ -261,8 +261,8 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     // Fetch each feed independently: one broken endpoint must not hide the other.
     // Virtual Football has its own endpoint and must not be counted twice.
     const [eventsResult, virtualResult] = await Promise.allSettled([
-      api.get("/events?status=all&limit=150"),
-      api.get("/virtual-football/matches?limit=150")
+      api.get("/events?status=all&limit=500", { headers: { "Cache-Control": "no-cache" } }),
+      api.get("/virtual-football/matches?limit=150", { headers: { "Cache-Control": "no-cache" } })
     ]);
     const eventsOk = eventsResult.status === "fulfilled" && Array.isArray(eventsResult.value.data);
     const virtualOk = virtualResult.status === "fulfilled" && Array.isArray(virtualResult.value.data);
@@ -312,7 +312,7 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
     }
     setLoading(false);
   }, [user, activeSection]);
-  useEffect(()=>{let active=true;const run=()=>{if(active) load();};run();const refresh=setInterval(run,60000);return()=>{active=false;clearInterval(refresh);};},[load]);
+  useEffect(()=>{let active=true;const run=()=>{if(active) load();};const onVisible=()=>{if(document.visibilityState==="visible")run();};run();const refresh=setInterval(run,15000);document.addEventListener("visibilitychange",onVisible);return()=>{active=false;clearInterval(refresh);document.removeEventListener("visibilitychange",onVisible);};},[load]);
   useEffect(()=>{const fn=(e)=>{const ticket=e.detail;setLoadedTicket(ticket);setBookingCode(ticket?.booking_code||"");setSelections(ticket?.selections||[]);setStake(Number(ticket?.stake||0)>0?String(ticket.stake):"");setMyBetOpen(true);};window.addEventListener("nexus:load-ticket",fn);return()=>window.removeEventListener("nexus:load-ticket",fn)},[]);
   const all=[...events,...virtual.map(x=>({...x,sport:"Virtual Football"}))];
   const sports=useMemo(()=>["all",...Array.from(new Set(["Football","Basketball","Tennis",...events.map(e=>e.sport).filter(Boolean)]))],[events]);
