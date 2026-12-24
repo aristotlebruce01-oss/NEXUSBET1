@@ -257,15 +257,42 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
   const myBetDragRef = useRef(null);
   const suppressMyBetClickRef = useRef(false);
   const ticketStatusesRef = useRef(null);
-  const load=useCallback(async()=>{try{
-    // Keep the home fixture feed independent of ticket-history latency.
-    const [a,b]=await Promise.all([
+  const load=useCallback(async()=>{
+    // Fetch each feed independently: one broken endpoint must not hide the other.
+    // Virtual Football has its own endpoint and must not be counted twice.
+    const [eventsResult, virtualResult] = await Promise.allSettled([
       api.get("/events?status=all&limit=120"),
       api.get("/virtual-football/matches?limit=120")
     ]);
-    const nextEvents=Array.isArray(a.data)?a.data:[], nextVirtual=Array.isArray(b.data)?b.data:[];
-    setEvents(nextEvents);setVirtual(nextVirtual);
-    try { sessionStorage.setItem("nexus_match_cache", JSON.stringify({events:nextEvents,virtual:nextVirtual,savedAt:Date.now()})); } catch {}
+    const eventsOk = eventsResult.status === "fulfilled" && Array.isArray(eventsResult.value.data);
+    const virtualOk = virtualResult.status === "fulfilled" && Array.isArray(virtualResult.value.data);
+    if (eventsOk) {
+      const uniqueEvents = new Map();
+      eventsResult.value.data
+        .filter((event) => String(event?.sport || "").toLowerCase() !== "virtual football")
+        .forEach((event) => { if (event?.id) uniqueEvents.set(String(event.id), event); });
+      const nextEvents = [...uniqueEvents.values()];
+      setEvents(nextEvents);
+    }
+    if (virtualOk) {
+      const uniqueVirtual = new Map();
+      virtualResult.value.data.forEach((event) => { if (event?.id) uniqueVirtual.set(String(event.id), event); });
+      setVirtual([...uniqueVirtual.values()]);
+    }
+    if (eventsOk || virtualOk) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem("nexus_match_cache") || "{}");
+        sessionStorage.setItem("nexus_match_cache", JSON.stringify({
+          events: eventsOk ? [...new Map(eventsResult.value.data.filter((event) => String(event?.sport || "").toLowerCase() !== "virtual football" && event?.id).map((event) => [String(event.id), event])).values()] : (cached.events || []),
+          virtual: virtualOk ? [...new Map(virtualResult.value.data.filter((event) => event?.id).map((event) => [String(event.id), event])).values()] : (cached.virtual || []),
+          savedAt: Date.now()
+        }));
+      } catch {}
+    }
+    if (!eventsOk && !virtualOk) {
+      const err = eventsResult.status === "rejected" ? eventsResult.reason : virtualResult.reason;
+      toast.error(formatApiErrorDetail(err?.response?.data?.detail) || "Unable to load matches. Check the backend connection.");
+    }
     if(activeSection==="leagues"){ api.get("/leagues").then(({data})=>setLeagues(Array.isArray(data)?data:[])).catch(()=>{}); }
     if(user) {
       api.get("/tickets").then(({data}) => {
@@ -283,7 +310,8 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
         ticketStatusesRef.current=nextStatuses;
       }).catch(()=>{});
     }
-  }catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Unable to load matches")}finally{setLoading(false)}}, [user, activeSection]);
+    setLoading(false);
+  }, [user, activeSection]);
   useEffect(()=>{load();const r=setInterval(load,15000),t=setInterval(()=>setNow(Date.now()),1000);return()=>{clearInterval(r);clearInterval(t)}},[load]);
   useEffect(()=>{const fn=(e)=>{const ticket=e.detail;setLoadedTicket(ticket);setBookingCode(ticket?.booking_code||"");setSelections(ticket?.selections||[]);setStake(Number(ticket?.stake||0)>0?String(ticket.stake):"");setMyBetOpen(true);};window.addEventListener("nexus:load-ticket",fn);return()=>window.removeEventListener("nexus:load-ticket",fn)},[]);
   const all=[...events,...virtual.map(x=>({...x,sport:"Virtual Football"}))];
