@@ -48,10 +48,20 @@ const fixtureMarketOdds = (event, selection, market = "") => {
   }
   const sumFt = (pred) => ftGrid.reduce((acc, g) => (pred(g.h, g.a) ? acc + g.p : acc), 0);
 
-  if (/^\d-\d$/.test(selection)) {
-    const [h,a]=selection.split("-").map(Number);
-    const probability=poisson(h,homeLambda)*poisson(a,awayLambda);
-    return Math.min(250, Math.max(2.8, Number((margin/Math.max(probability,1e-12)).toFixed(2))));
+  if (/^[0-6]-[0-6]$/.test(selection)) {
+    const rows = [];
+    for (let h = 0; h <= 6; h++) for (let a = 0; a <= 6; a++) {
+      const probability = poisson(h, homeLambda) * poisson(a, awayLambda);
+      rows.push({ h, a, raw: margin / Math.max(probability, 1e-12) });
+    }
+    const capped = rows.filter(row => row.raw >= 250).sort((a, b) =>
+      b.raw - a.raw || a.h - b.h || a.a - b.a
+    );
+    const index = capped.findIndex(row => `${row.h}-${row.a}` === selection);
+    if (index >= 0) return Number((250 - index * 0.01).toFixed(2));
+    const [h, a] = selection.split("-").map(Number);
+    const probability = poisson(h, homeLambda) * poisson(a, awayLambda);
+    return Math.max(2.8, Number((margin / Math.max(probability, 1e-12)).toFixed(2)));
   }
   if (market === "draw_no_bet") {
     const pH = sumFt((h, a) => h > a);
@@ -239,33 +249,70 @@ const HERO = "/nexusbet-player-banner.jpg";
 
 export default function SportsPage({ activeSection="home", teamSearch="", onResetSection }) {
   const { user, setBalance, reload } = useAuth();
-  const [events,setEvents]=useState([]), [virtual,setVirtual]=useState([]), [loading,setLoading]=useState(true), [filter,setFilter]=useState("all"), [now,setNow]=useState(Date.now());
+  const readMatchCache = () => { try { const cached = JSON.parse(sessionStorage.getItem("nexus_match_cache") || "null"); return cached && Date.now() - cached.savedAt < 10 * 60 * 1000 ? cached : null; } catch { return null; } };
+  const initialMatchCache = readMatchCache();
+  const [events,setEvents]=useState(initialMatchCache?.events || []), [virtual,setVirtual]=useState(initialMatchCache?.virtual || []), [loading,setLoading]=useState(!initialMatchCache), [filter,setFilter]=useState("all");
   const [leagues,setLeagues]=useState([]), [leagueOpen,setLeagueOpen]=useState(null), [helpOpen,setHelpOpen]=useState(false), [selectedMatch,setSelectedMatch]=useState(null), [marketTab,setMarketTab]=useState("all");
-  const [expanded,setExpanded]=useState({}), [selections,setSelections]=useState([]), [stake,setStake]=useState(""), [bookingCode,setBookingCode]=useState(""), [loadedTicket,setLoadedTicket]=useState(null), [busy,setBusy]=useState(false), [placedBetSummary,setPlacedBetSummary]=useState(null), [showMinimumStakeNotice,setShowMinimumStakeNotice]=useState(false), [myBetOpen,setMyBetOpen]=useState(false), [myBetPosition,setMyBetPosition]=useState(null);
+  const [expanded,setExpanded]=useState({}), [selections,setSelections]=useState([]), [stake,setStake]=useState(""), [bookingCode,setBookingCode]=useState(""), [loadedTicket,setLoadedTicket]=useState(null), [busy,setBusy]=useState(false), [placedBetSummary,setPlacedBetSummary]=useState(null), [myBetOpen,setMyBetOpen]=useState(false), [myBetPosition,setMyBetPosition]=useState(null);
   const myBetDragRef = useRef(null);
   const suppressMyBetClickRef = useRef(false);
   const ticketStatusesRef = useRef(null);
-  const load=useCallback(async()=>{try{
-    const requests=[api.get("/events?status=all&limit=120"),api.get("/virtual-football/matches?limit=120")];
-    if(user) requests.push(api.get("/tickets"));
-    const [a,b,ticketsResponse]=await Promise.all(requests);
-    setEvents(Array.isArray(a.data)?a.data:[]);setVirtual(Array.isArray(b.data)?b.data:[]);
-    if(activeSection==="leagues"){ const lr=await api.get("/leagues"); setLeagues(Array.isArray(lr.data)?lr.data:[]); }
-    if(user && Array.isArray(ticketsResponse?.data)){
-      const nextStatuses=Object.fromEntries(ticketsResponse.data.map((ticket)=>[ticket.id || ticket.booking_code, ticket.status]));
-      const winnerKey=`nexus_seen_winners_${user.id}`;
-      let seen=[];
-      try { seen=JSON.parse(localStorage.getItem(winnerKey)||"[]"); } catch {}
-      const newlyWon = ticketsResponse.data.find((ticket)=>String(ticket.status).toLowerCase()==="won" && !seen.includes(ticket.id || ticket.booking_code) && (ticket.settled_at || ticket.created_at));
-      if(newlyWon){
-        const id=newlyWon.id || newlyWon.booking_code;
-        localStorage.setItem(winnerKey, JSON.stringify([...seen, id].slice(-50)));
-        window.dispatchEvent(new CustomEvent("nexus:ticket-won", { detail: { ...newlyWon, ticket_id: newlyWon.id, verify_code: newlyWon.verify_code || newlyWon.booking_code, verification_timestamp: newlyWon.settled_at || new Date().toISOString() } }));
-      }
-      ticketStatusesRef.current=nextStatuses;
+  const load=useCallback(async()=>{
+    // Fetch each feed independently: one broken endpoint must not hide the other.
+    // Virtual Football has its own endpoint and must not be counted twice.
+    const [eventsResult, virtualResult] = await Promise.allSettled([
+      api.get("/events?status=all&limit=150"),
+      api.get("/virtual-football/matches?limit=150")
+    ]);
+    const eventsOk = eventsResult.status === "fulfilled" && Array.isArray(eventsResult.value.data);
+    const virtualOk = virtualResult.status === "fulfilled" && Array.isArray(virtualResult.value.data);
+    if (eventsOk) {
+      const uniqueEvents = new Map();
+      eventsResult.value.data
+        .filter((event) => String(event?.sport || "").toLowerCase() !== "virtual football")
+        .forEach((event) => { if (event?.id) uniqueEvents.set(String(event.id), event); });
+      const nextEvents = [...uniqueEvents.values()];
+      setEvents(nextEvents);
     }
-  }catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Unable to load matches")}finally{setLoading(false)}}, [user, activeSection]);
-  useEffect(()=>{load();const r=setInterval(load,5000),t=setInterval(()=>setNow(Date.now()),1000);return()=>{clearInterval(r);clearInterval(t)}},[load]);
+    if (virtualOk) {
+      const uniqueVirtual = new Map();
+      virtualResult.value.data.forEach((event) => { if (event?.id) uniqueVirtual.set(String(event.id), event); });
+      setVirtual([...uniqueVirtual.values()]);
+    }
+    if (eventsOk || virtualOk) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem("nexus_match_cache") || "{}");
+        sessionStorage.setItem("nexus_match_cache", JSON.stringify({
+          events: eventsOk ? [...new Map(eventsResult.value.data.filter((event) => String(event?.sport || "").toLowerCase() !== "virtual football" && event?.id).map((event) => [String(event.id), event])).values()] : (cached.events || []),
+          virtual: virtualOk ? [...new Map(virtualResult.value.data.filter((event) => event?.id).map((event) => [String(event.id), event])).values()] : (cached.virtual || []),
+          savedAt: Date.now()
+        }));
+      } catch {}
+    }
+    if (!eventsOk && !virtualOk) {
+      const err = eventsResult.status === "rejected" ? eventsResult.reason : virtualResult.reason;
+      toast.error(formatApiErrorDetail(err?.response?.data?.detail) || "Unable to load matches. Check the backend connection.");
+    }
+    if(activeSection==="leagues"){ api.get("/leagues").then(({data})=>setLeagues(Array.isArray(data)?data:[])).catch(()=>{}); }
+    if(user) {
+      api.get("/tickets").then(({data}) => {
+        if (!Array.isArray(data)) return;
+        const nextStatuses=Object.fromEntries(data.map((ticket)=>[ticket.id || ticket.booking_code, ticket.status]));
+        const winnerKey=`nexus_seen_winners_${user.id}`;
+        let seen=[];
+        try { seen=JSON.parse(localStorage.getItem(winnerKey)||"[]"); } catch {}
+        const newlyWon = data.find((ticket)=>String(ticket.status).toLowerCase()==="won" && !seen.includes(ticket.id || ticket.booking_code) && (ticket.settled_at || ticket.created_at));
+        if(newlyWon){
+          const id=newlyWon.id || newlyWon.booking_code;
+          localStorage.setItem(winnerKey, JSON.stringify([...seen, id].slice(-50)));
+          window.dispatchEvent(new CustomEvent("nexus:ticket-won", { detail: { ...newlyWon, ticket_id: newlyWon.id, verify_code: newlyWon.verify_code || newlyWon.booking_code, verification_timestamp: newlyWon.settled_at || new Date().toISOString() } }));
+        }
+        ticketStatusesRef.current=nextStatuses;
+      }).catch(()=>{});
+    }
+    setLoading(false);
+  }, [user, activeSection]);
+  useEffect(()=>{let active=true;const run=()=>{if(active) load();};run();const refresh=setInterval(run,60000);return()=>{active=false;clearInterval(refresh);};},[load]);
   useEffect(()=>{const fn=(e)=>{const ticket=e.detail;setLoadedTicket(ticket);setBookingCode(ticket?.booking_code||"");setSelections(ticket?.selections||[]);setStake(Number(ticket?.stake||0)>0?String(ticket.stake):"");setMyBetOpen(true);};window.addEventListener("nexus:load-ticket",fn);return()=>window.removeEventListener("nexus:load-ticket",fn)},[]);
   const all=[...events,...virtual.map(x=>({...x,sport:"Virtual Football"}))];
   const sports=useMemo(()=>["all",...Array.from(new Set(["Football","Basketball","Tennis",...events.map(e=>e.sport).filter(Boolean)]))],[events]);
@@ -287,7 +334,7 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
   };
   const calculatedSelectionOdds=selections.reduce((a,x)=>a*Number(x.odds||1),1); const totalOdds=(loadedTicket?.booking_code===bookingCode.trim().toUpperCase() && Number(loadedTicket?.total_odds)>0) ? Number(loadedTicket.total_odds) : calculatedSelectionOdds; const amount=Number(stake||0); const potential=amount*totalOdds;
   const createBooking=async()=>{if(!selections.length)return toast.error("Select at least one match");setBusy(true);try{const r=await api.post("/tickets",{selections:selections.map(({event_id,market,selection})=>({event_id,market,selection})),stake:0});setBookingCode(r.data.ticket.booking_code);setLoadedTicket(r.data.ticket);toast.success(`Booking code ${r.data.ticket.booking_code} generated`)}catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Could not generate booking code")}finally{setBusy(false)}};
-  const placeTicket=async()=>{if(!selections.length&&!loadedTicket)return toast.error("Select matches or load a booking code");if(amount<200){setShowMinimumStakeNotice(true);return;}setBusy(true);try{let code=bookingCode;if(!code){const r=await api.post("/tickets",{selections:selections.map(({event_id,market,selection})=>({event_id,market,selection})),stake:0});code=r.data.ticket.booking_code;setBookingCode(code)}const r=await api.post(`/tickets/${encodeURIComponent(code)}/place`,{stake:amount});const placed=r.data.ticket;setBalance(r.data.balance);setLoadedTicket(placed);setSelections([]);setStake("");setPlacedBetSummary({booking_code:placed.booking_code,verify_code:placed.verify_code || placed.booking_code,stake:Number(placed.stake||amount),potential_win:Number(placed.potential_win||0),bet_type:placed.bet_type||((placed.selections||[]).length>1?"Multiple":"Singles")});await reload()}catch(e){const detail=formatApiErrorDetail(e?.response?.data?.detail)||"Bet placement failed";toast.error(detail);if(String(detail).toLowerCase().includes("deposit"))toast.info("Go to Wallet /Deposit to fund your wallet")}finally{setBusy(false)}};
+  const placeTicket=async()=>{if(!selections.length&&!loadedTicket)return toast.error("Select matches or load a booking code");if(!Number.isFinite(amount) || amount <= 0){toast.error("Enter a valid stake amount greater than zero.");return;}setBusy(true);try{let code=bookingCode;if(!code){const r=await api.post("/tickets",{selections:selections.map(({event_id,market,selection})=>({event_id,market,selection})),stake:0});code=r.data.ticket.booking_code;setBookingCode(code)}const r=await api.post(`/tickets/${encodeURIComponent(code)}/place`,{stake:amount});const placed=r.data.ticket;setBalance(r.data.balance);setLoadedTicket(placed);setSelections([]);setStake("");setPlacedBetSummary({booking_code:placed.booking_code,verify_code:placed.verify_code || placed.booking_code,stake:Number(placed.stake||amount),potential_win:Number(placed.potential_win||0),bet_type:placed.bet_type||((placed.selections||[]).length>1?"Multiple":"Singles")});await reload()}catch(e){const detail=formatApiErrorDetail(e?.response?.data?.detail)||"Bet placement failed";toast.error(detail);if(String(detail).toLowerCase().includes("deposit"))toast.info("Go to Wallet /Deposit to fund your wallet")}finally{setBusy(false)}};
   const loadCode=async()=>{if(!bookingCode.trim())return;try{const r=await api.get(`/tickets/verify/${encodeURIComponent(bookingCode.trim())}`);const ticket=r.data.ticket;setLoadedTicket(ticket);setSelections((ticket.selections||[]).map(s=>({...s,odds:Number(s.odds||0)})));setStake(ticket.stake>0?String(ticket.stake):"");toast.success(`Booking code loaded into My Bet · ${Number(ticket.total_odds||1).toFixed(2)} odds`) }catch(e){toast.error(formatApiErrorDetail(e?.response?.data?.detail)||"Booking code not found")}};
   const Market=({event,market,selection,label,odds})=>{const locked=isLive(event);return <button type="button" disabled={locked} aria-disabled={locked} title={locked?"Odds locked for live matches":"Select odds"} onClick={()=>toggleSelection(event,market,selection)} className={`rounded-lg p-2 text-center text-xs border ${locked?"cursor-not-allowed bg-[#E9EFF5] border-[#DCE4EB] text-[#8B98A6]":"border-white/10"} ${!locked&&selections.find(x=>x.event_id===event.id && x.market===market)?.selection===selection?"bg-[#00E5FF] text-black border-[#00E5FF]":!locked?"bg-[#221c46]":""}`}><div className="opacity-80">{label}</div><b className="mt-1 flex items-center justify-center gap-1">{locked?<Lock size={15} strokeWidth={2.2} aria-label="Locked"/>:Number(odds).toFixed(2)}</b></button>};
   const Card=({event,isVirtual=false})=>{const sc=scoreOf(event);const odds=event.odds||{};const validOdd=(value,fallback)=>{const n=Number(value);return Number.isFinite(n)&&n>1?n:fallback;};const home=validOdd(odds.home ?? pickOdds(event,"home"),1.85),draw=validOdd(odds.draw ?? pickOdds(event,"draw"),3.4),away=validOdd(odds.away ?? pickOdds(event,"away"),3.75);const dcOdds=doubleChanceOdds(home,draw,away);const liveNow=isLive(event);const Logo=isVirtual?VirtualTeamLogo:TeamLogo;return <div className="nx-card p-4">
@@ -552,14 +599,6 @@ export default function SportsPage({ activeSection="home", teamSearch="", onRese
         </>}
       </div>
     </div>
-      {showMinimumStakeNotice&&<div className="fixed inset-0 z-[110] bg-black/65 backdrop-blur-sm flex items-center justify-center p-5" role="alertdialog" aria-modal="true" aria-label="Minimum stake required">
-        <div className="w-full max-w-sm rounded-2xl bg-white text-[#242424] p-5 text-center shadow-2xl">
-          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-[#B68B00]">Minimum Amount</div>
-          <h2 className="mt-2 text-lg font-black">Minimum stake is GHS 200.00.</h2>
-          <p className="mt-2 text-sm text-[#666]">Please enter a stake of GHS 200.00 or more to place your bet.</p>
-          <button type="button" onClick={()=>setShowMinimumStakeNotice(false)} className="mt-5 w-full rounded-xl bg-[#079B4B] py-3 font-black text-white">OK</button>
-        </div>
-      </div>}
       {placedBetSummary&&<div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5" role="dialog" aria-modal="true" aria-label="Bet placed successfully">
         <div className="w-full sm:max-w-xl bg-white text-[#26232F] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden">
           <div className="relative px-6 pt-8 pb-5 sm:px-8 sm:pt-10 text-center">
