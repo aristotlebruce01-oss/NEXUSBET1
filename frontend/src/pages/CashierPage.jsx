@@ -397,7 +397,7 @@ export default function CashierPage({ focusSection = null } = {}) {
       active = false;
       clearInterval(timer);
     };
-  }, [stagePendingPayment?.reference, stagePendingPayment?.stageId, load, reload]);
+  }, [stagePendingPayment?.reference, stagePendingPayment?.stageId, withdrawalStages.length, load, reload]);
 
   const submitWithdrawal = async () => {
     if (!isStaff && !withdrawalStages.every((s) => approvedWithdrawalStages.includes(s.id))) {
