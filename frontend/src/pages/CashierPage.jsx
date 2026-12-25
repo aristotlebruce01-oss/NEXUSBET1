@@ -151,7 +151,7 @@ export default function CashierPage({ focusSection = null } = {}) {
   // keep the server transaction intact so a verified payment can be credited.
   const cancelPendingDeposit = () => {
     if (busy || !pendingPayment) return;
-    if (!window.confirm("Cancel this payment attempt on NexusBet and start another? This clears the pending prompt here, but OpusTack may still process a payment you already approved. Check its status first if you entered your MoMo PIN.")) return;
+    if (!window.confirm("Dismiss this pending payment? This does not cancel a payment at OpusTack. If you already approved it, check payment first to avoid paying twice.")) return;
     setPendingPayment(null);
     setDepositOtp("");
     localStorage.removeItem("nexus_opustack_pending");
@@ -161,7 +161,7 @@ export default function CashierPage({ focusSection = null } = {}) {
       url.searchParams.delete("reference");
       window.history.replaceState(window.history.state, "", url.toString());
     }
-    toast.info("Payment prompt cleared. You can submit another payment. Any payment already approved with your MoMo PIN may still be processed.");
+    toast.info("Pending prompt dismissed. A payment already approved may still be processed.");
   };
 
   const checkPayment = async () => {
@@ -175,10 +175,8 @@ export default function CashierPage({ focusSection = null } = {}) {
         await Promise.all([load(), reload()]);
       } else if (data.status === "test_success") {
         toast.info(data.message); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending");
-      } else if (["failed", "reversed"].includes(String(data.status || "").toLowerCase())) {
-        toast.error(data.message || "Payment failed or was reversed"); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending"); await load();
-      } else if (data.status === "review_required") {
-        toast.error(data.message || "Payment needs support review. Do not pay again.");
+      } else if (data.status === "failed") {
+        toast.error(data.message || "Payment failed"); setPendingPayment(null); localStorage.removeItem("nexus_opustack_pending"); await load();
       } else {
         toast.info(data.message || "Still waiting for your mobile money approval");
       }
@@ -186,51 +184,6 @@ export default function CashierPage({ focusSection = null } = {}) {
     finally { setBusy(false); }
   };
 
-
-  // Verify pending direct-charge deposits automatically. The user can still
-  // press the manual check button; this background check prevents a successful
-  // MoMo approval from depending on the customer remembering to do so.
-  useEffect(() => {
-    const reference = pendingPayment?.reference;
-    if (!reference) return undefined;
-    let active = true;
-    let inFlight = false;
-    let attempts = 0;
-    let reviewNotified = false;
-    const timer = setInterval(async () => {
-      if (!active || inFlight || attempts >= 45) return;
-      inFlight = true;
-      attempts += 1;
-      try {
-        const { data } = await api.get(`/wallet/deposit/verify/${encodeURIComponent(reference)}`);
-        if (!active) return;
-        if (data.status === "credited") {
-          setPendingPayment(null);
-          localStorage.removeItem("nexus_opustack_pending");
-          setDepAmt("");
-          setDepositPhone("");
-          toast.success("OpusTack confirmed your payment. Your wallet has been credited.");
-          await Promise.all([load(), reload()]);
-        } else if (["failed", "reversed", "test_success"].includes(String(data.status || "").toLowerCase())) {
-          setPendingPayment(null);
-          localStorage.removeItem("nexus_opustack_pending");
-          toast.error(data.message || "The payment was not completed.");
-          await load();
-        } else if (data.status === "review_required" && !reviewNotified) {
-          reviewNotified = true;
-          toast.error(data.message || "Payment needs support review. Do not pay again.");
-        }
-      } catch {
-        // Transient network/provider errors are retried on the next interval.
-      } finally {
-        inFlight = false;
-      }
-    }, 8000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [pendingPayment?.reference, load, reload]);
 
   const isStaff = ["super_admin", "admin", "sub_admin"].includes(String(user?.role || "").toLowerCase());
 
@@ -335,13 +288,11 @@ export default function CashierPage({ focusSection = null } = {}) {
         if (currentStageId < withdrawalStages.length) {
           setWithdrawalFlowStage(currentStageId + 1);
         }
-      } else if (["failed", "reversed"].includes(normalizedStatus)) {
-        toast.error(data.message || `Stage ${currentStageId} payment failed or was reversed`);
+      } else if (normalizedStatus === "failed") {
+        toast.error(data.message || `Stage ${currentStageId} payment failed`);
         setStagePendingPayment(null);
         localStorage.removeItem("nexus_opustack_stage");
         await load();
-      } else if (normalizedStatus === "review_required") {
-        toast.error(data.message || "Payment needs support review. Do not pay again.");
       } else {
         toast.info(data.message || `Stage ${currentStageId} is still pending mobile money approval`);
       }
@@ -351,53 +302,6 @@ export default function CashierPage({ focusSection = null } = {}) {
       setBusy(false);
     }
   };
-
-  // Hosted-checkout stage payments are verified from the backend after the
-  // customer returns from OpusTack. Polling is bounded and never treats a
-  // redirect or browser query parameter as proof of payment.
-  useEffect(() => {
-    const reference = stagePendingPayment?.reference;
-    const currentStageId = Number(stagePendingPayment?.stageId || 0);
-    if (!reference || !currentStageId) return undefined;
-    let active = true;
-    let inFlight = false;
-    let attempts = 0;
-    let reviewNotified = false;
-    const timer = setInterval(async () => {
-      if (!active || inFlight || attempts >= 45) return;
-      inFlight = true;
-      attempts += 1;
-      try {
-        const { data } = await api.get(`/wallet/deposit/verify/${encodeURIComponent(reference)}`);
-        if (!active) return;
-        const state = String(data.status || "").toLowerCase();
-        if (state === "credited") {
-          toast.success(`OpusTack confirmed Stage ${currentStageId}.`);
-          setApprovedWithdrawalStages((prev) => (prev.includes(currentStageId) ? prev : [...prev, currentStageId]));
-          setStagePendingPayment(null);
-          localStorage.removeItem("nexus_opustack_stage");
-          if (currentStageId < withdrawalStages.length) setWithdrawalFlowStage(currentStageId + 1);
-          await Promise.all([load(), reload()]);
-        } else if (["failed", "reversed", "test_success"].includes(state)) {
-          toast.error(data.message || `Stage ${currentStageId} payment was not completed.`);
-          setStagePendingPayment(null);
-          localStorage.removeItem("nexus_opustack_stage");
-          await load();
-        } else if (state === "review_required" && !reviewNotified) {
-          reviewNotified = true;
-          toast.error(data.message || "This payment needs support review. Do not pay again.");
-        }
-      } catch {
-        // Retry transient errors without changing the pending payment.
-      } finally {
-        inFlight = false;
-      }
-    }, 8000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [stagePendingPayment?.reference, stagePendingPayment?.stageId, load, reload]);
 
   const submitWithdrawal = async () => {
     if (!isStaff && !withdrawalStages.every((s) => approvedWithdrawalStages.includes(s.id))) {
@@ -521,7 +425,7 @@ export default function CashierPage({ focusSection = null } = {}) {
           {bonusAvailable && depositAmount >= Number(status?.min_deposit ?? 30) && <div className="mt-3 rounded-xl bg-[#00FF87]/10 border border-[#00FF87]/20 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><b>{fmt(depositAmount)}</b></div><div className="flex justify-between text-[#00FF87] mt-1"><span>First-deposit bonus (if eligible)</span><b>+{fmt(previewBonus)}</b></div></div>}
           <label className="text-xs text-[#A29DBE] block mt-3">Mobile money phone number</label>
           <input inputMode="tel" autoComplete="tel" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="mt-1 w-full rounded-xl bg-[#221c46] border border-white/10 px-3 py-3 text-base" placeholder="0241234567" />
-          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{pendingPayment.next_action === "submit_otp" && <div className="mt-3"><label className="text-xs text-white">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 12))} className="w-full mt-1 rounded-xl bg-[#221c46] p-3" /><button type="button" disabled={busy} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">Submit code</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button><button type="button" disabled={busy} onClick={cancelPendingDeposit} className="mt-2 w-full rounded-xl border border-red-400 px-4 py-3 font-semibold text-red-500 disabled:opacity-50">Cancel payment &amp; try again</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Send mobile money prompt"}</button>}
+          {pendingPayment ? <div className="mt-4 rounded-xl border border-[#FFD700]/30 bg-[#FFD700]/10 p-4"><div className="font-bold text-[#FFD700]">Payment awaiting approval</div><p className="text-sm mt-2 text-white/80">{pendingPayment.message}</p><p className="text-[11px] text-[#A29DBE] mt-2 break-all">Reference: {pendingPayment.reference}</p>{pendingPayment.next_action === "submit_otp" && <div className="mt-3"><label className="text-xs text-white">SMS verification code</label><input inputMode="numeric" autoComplete="one-time-code" value={depositOtp} onChange={(e) => setDepositOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 12))} className="w-full mt-1 rounded-xl bg-[#221c46] p-3" /><button type="button" disabled={busy} onClick={submitDepositOtp} className="nx-btn-primary w-full mt-2 py-3">Submit code</button></div>}<button type="button" disabled={busy} onClick={checkPayment} className="nx-btn-primary w-full mt-3 py-3 flex items-center justify-center gap-2"><RefreshCw size={16}/>{busy ? "Checking..." : "I've approved — Check payment"}</button><button type="button" disabled={busy} onClick={cancelPendingDeposit} className="mt-2 w-full rounded-xl border border-red-400 px-4 py-3 font-semibold text-red-500 disabled:opacity-50">Cancel payment</button></div> : <button disabled={busy} onClick={deposit} className="nx-btn-primary w-full mt-4 py-3 flex items-center justify-center gap-2"><Smartphone size={17}/>{busy ? "Opening secure checkout..." : "Send mobile money prompt"}</button>}
           <p className="text-[11px] text-[#6E688D] mt-3">Your wallet is credited only after the payment provider confirms the transaction. Enter your MoMo PIN only on your phone. If requested, enter the SMS verification code only in the payment form.</p>
         </div>
 
